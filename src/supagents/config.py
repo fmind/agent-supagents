@@ -158,6 +158,61 @@ DEFAULT_TARGETS: Mapping[str, TargetConfig] = MappingProxyType(
 )
 
 
+def _load_user_yaml(path: Path | None) -> dict[str, object]:
+    explicit = path is not None
+    try:
+        resolved = path.expanduser() if path is not None else user_config_path()
+    except RuntimeError as e:
+        raise ConfigError(f"config path cannot be expanded: {e}") from e
+    try:
+        is_file = resolved.is_file()
+        exists_or_link = resolved.exists() or resolved.is_symlink()
+    except OSError as e:
+        raise ConfigError(f"cannot access config path {resolved}: {e}") from e
+    if explicit and not is_file:
+        raise ConfigError(f"config file does not exist: {resolved}")
+    if not explicit and exists_or_link and not is_file:
+        raise ConfigError(f"config path is not a regular file: {resolved}")
+    if not is_file:
+        return {}
+    try:
+        loaded = YAML(typ="safe").load(resolved.read_text(encoding="utf-8"))
+    except (YAMLError, OSError, UnicodeError, RecursionError) as e:
+        raise ConfigError(f"invalid YAML in {resolved}: {e}") from e
+    if loaded is not None and not isinstance(loaded, dict):
+        raise ConfigError(f"config must be a YAML mapping: {resolved}")
+    return loaded or {}
+
+
+def _merge_user_targets(user: dict[str, object]) -> dict[str, dict[str, object]]:
+    unknown_top = set(user) - _CONFIG_FIELDS
+    if unknown_top:
+        keys = ", ".join(sorted(map(str, unknown_top)))
+        raise ConfigError(f"invalid config: unknown top-level key(s): {keys}")
+    merged: dict[str, dict[str, object]] = {
+        name: asdict(target) for name, target in DEFAULT_TARGETS.items()
+    }
+    user_targets = user.get("targets")
+    if "targets" in user and not isinstance(user_targets, dict):
+        raise ConfigError("targets must be a mapping")
+    if not isinstance(user_targets, dict):
+        return merged
+    seen_keys: set[str] = set()
+    for name, value in user_targets.items():
+        if not isinstance(name, str) or not isinstance(value, dict):
+            raise ConfigError("targets require string names and mapping values")
+        if not name.upper().isupper():
+            raise ConfigError(
+                "invalid config: target names must contain a letter with an uppercase form"
+            )
+        key = name.upper()
+        if key in seen_keys:
+            raise ConfigError(f"invalid config: duplicate target name {key!r}")
+        seen_keys.add(key)
+        merged[key] = {**merged.get(key, {}), **value}
+    return merged
+
+
 @dataclass(frozen=True, slots=True)
 class Config:
     """Top-level supagents configuration."""
@@ -186,58 +241,10 @@ class Config:
         Raises ``ConfigError`` if the file exists (or is a broken symlink/directory)
         and cannot be loaded or validated.
         """
-        explicit = path is not None
-        try:
-            resolved = path.expanduser() if path is not None else user_config_path()
-        except RuntimeError as e:
-            raise ConfigError(f"config path cannot be expanded: {e}") from e
-        try:
-            is_file = resolved.is_file()
-            exists_or_link = resolved.exists() or resolved.is_symlink()
-        except OSError as e:
-            raise ConfigError(f"cannot access config path {resolved}: {e}") from e
-        if explicit and not is_file:
-            raise ConfigError(f"config file does not exist: {resolved}")
-        if not explicit and exists_or_link and not is_file:
-            raise ConfigError(f"config path is not a regular file: {resolved}")
-
-        user: dict[str, object] = {}
-        if is_file:
-            try:
-                loaded = YAML(typ="safe").load(resolved.read_text(encoding="utf-8"))
-            except (YAMLError, OSError, UnicodeError, RecursionError) as e:
-                raise ConfigError(f"invalid YAML in {resolved}: {e}") from e
-            if loaded is not None and not isinstance(loaded, dict):
-                raise ConfigError(f"config must be a YAML mapping: {resolved}")
-            user = loaded or {}
+        user = _load_user_yaml(path)
         if not user:
             return cls(targets=dict(DEFAULT_TARGETS))
-
-        unknown_top = set(user) - _CONFIG_FIELDS
-        if unknown_top:
-            keys = ", ".join(sorted(map(str, unknown_top)))
-            raise ConfigError(f"invalid config: unknown top-level key(s): {keys}")
-
-        merged: dict[str, dict[str, object]] = {
-            name: asdict(target) for name, target in DEFAULT_TARGETS.items()
-        }
-        user_targets = user.get("targets")
-        if "targets" in user and not isinstance(user_targets, dict):
-            raise ConfigError("targets must be a mapping")
-        if isinstance(user_targets, dict):
-            seen_keys: set[str] = set()
-            for name, value in user_targets.items():
-                if not isinstance(name, str) or not isinstance(value, dict):
-                    raise ConfigError("targets require string names and mapping values")
-                if not name.upper().isupper():
-                    raise ConfigError(
-                        "invalid config: target names must contain a letter with an uppercase form"
-                    )
-                key = name.upper()
-                if key in seen_keys:
-                    raise ConfigError(f"invalid config: duplicate target name {key!r}")
-                seen_keys.add(key)
-                merged[key] = {**merged.get(key, {}), **value}
+        merged = _merge_user_targets(user)
         try:
             validated = {name: TargetConfig.from_mapping(raw) for name, raw in merged.items()}
             return cls(targets=validated)

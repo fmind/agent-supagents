@@ -159,21 +159,31 @@ def test_tty_color_honors_no_color_term_dumb_and_json(
 
     def invoke_tty(*args: str) -> tuple[int, str, str]:
         out_tty, err_tty = FakeTTY(), FakeTTY()
-        monkeypatch.setattr(sys, "stdout", out_tty)
-        monkeypatch.setattr(sys, "stderr", err_tty)
-        monkeypatch.chdir(ci_workspace)
-        code = 0
-        try:
-            cli.main(list(args))
-        except SystemExit as exc:
-            code = exc.code if isinstance(exc.code, int) else 1
+        with monkeypatch.context() as mp:
+            mp.setattr(sys, "stdout", out_tty)
+            mp.setattr(sys, "stderr", err_tty)
+            mp.chdir(ci_workspace)
+            code = 0
+            try:
+                cli.main(list(args))
+            except SystemExit as exc:
+                code = exc.code if isinstance(exc.code, int) else 1
         return code, out_tty.getvalue(), err_tty.getvalue()
 
     monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
     monkeypatch.setenv("TERM", "xterm-256color")
     code, out, _ = invoke_tty("build", "--project", "--dry-run")
     assert code == 0
-    assert "\033[" in out
+    assert "\033[1;34mSOURCE\033[0m" in out
+
+    for argv in (
+        ("--no-color", "build", "--project", "--dry-run"),
+        ("build", "--project", "--dry-run", "--no-color"),
+    ):
+        code, out, _ = invoke_tty(*argv)
+        assert code == 0
+        assert "\033[" not in out
 
     code, out, _ = invoke_tty("build", "--project", "--dry-run", "--json")
     assert code == 0
@@ -190,6 +200,20 @@ def test_tty_color_honors_no_color_term_dumb_and_json(
     code, out, _ = invoke_tty("build", "--project", "--dry-run")
     assert code == 0
     assert "\033[" not in out
+
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    forced = run_cli("list", "--project", cwd=ci_workspace)
+    assert forced.exit_code == 0
+    assert "\033[1;34mSOURCE\033[0m" in forced.stdout
+    forced_off = run_cli("--no-color", "list", "--project", cwd=ci_workspace)
+    assert forced_off.exit_code == 0
+    assert "\033[" not in forced_off.stdout
+
+    err_off = run_cli(
+        "list", "--project", "--source-dir", "missing", "--no-color", cwd=ci_workspace
+    )
+    assert err_off.exit_code == 1
+    assert "\033[" not in err_off.stderr
 
 
 def test_broken_cwd_and_broken_stderr_pipe_handled_cleanly(

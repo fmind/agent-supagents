@@ -55,8 +55,7 @@ def extract_changelog_section(changelog_text: str, version: str) -> str:
     return "\n".join(lines).strip()
 
 
-def verify_release(root: Path, tag: str | None = None) -> tuple[str, str]:
-    """Validate version, description, homepage, and optional release tag/changelog."""
+def _load_pyproject_meta(root: Path) -> tuple[str, str, str]:
     pyproject_path = root / "pyproject.toml"
     try:
         pyproject = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
@@ -77,7 +76,10 @@ def verify_release(root: Path, tag: str | None = None) -> tuple[str, str]:
     homepage = urls.get("Homepage") if isinstance(urls, dict) else None
     if not isinstance(homepage, str) or not homepage:
         raise ReleaseCheckError("missing project.urls.Homepage in pyproject.toml")
+    return version, description, homepage
 
+
+def _verify_manifests(root: Path, version: str, description: str, homepage: str) -> None:
     for rel in MANIFEST_FILES:
         manifest = _read_json(root / rel)
         if manifest.get("version") != version:
@@ -106,9 +108,13 @@ def verify_release(root: Path, tag: str | None = None) -> tuple[str, str]:
             ".claude-plugin/marketplace.json: plugins[0].homepage differs from pyproject.toml"
         )
 
+
+def verify_release(root: Path, tag: str | None = None) -> tuple[str, str]:
+    """Validate version, description, homepage, and optional release tag/changelog."""
+    version, description, homepage = _load_pyproject_meta(root)
+    _verify_manifests(root, version, description, homepage)
     if tag is None:
         return version, ""
-
     if tag != f"v{version}":
         raise ReleaseCheckError(
             f"release tag {tag!r} does not match pyproject.toml version v{version}"

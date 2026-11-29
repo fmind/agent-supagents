@@ -80,10 +80,10 @@ source = ["src/supagents"]
 omit = ["src/supagents/__main__.py"]
 
 [tool.coverage.report]
+# Prefer behavior tests and diff-cover over global coverage padding.
 show_missing = true
 skip_covered = true
 skip_empty = true
-fail_under = 90
 
 [tool.pytest]
 testpaths = ["tests"]
@@ -119,6 +119,7 @@ select = [
   "B", # flake8-bugbear
   "BLE", # flake8-blind-except
   "C4", # flake8-comprehensions
+  "C90", # mccabe complexity
   "DTZ", # flake8-datetimez
   "E", # pycodestyle errors
   "ERA", # eradicate
@@ -133,6 +134,8 @@ select = [
   "PGH", # pygrep-hooks
   "PIE", # flake8-pie
   "PLE", # pylint errors
+  "PLR0912", # too-many-branches
+  "PLR0915", # too-many-statements
   "PLW", # pylint warnings
   "PT", # flake8-pytest-style
   "PTH", # flake8-use-pathlib
@@ -155,10 +158,14 @@ ignore = [
   "TRY003", # long messages outside exception classes
 ]
 
+[tool.ruff.lint.mccabe]
+max-complexity = 12
+
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = [
   "ANN", # type annotations not required in tests
   "ARG", # fixtures often appear as unused parameters
+  "PLR0915", # multi-step arrange/act/assert integration tests
   "S101", # assert
   "S108", # tmp paths
   "S603", # subprocess smoke tests

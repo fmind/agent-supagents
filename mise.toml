@@ -141,7 +141,7 @@ run = "uv run --locked python scripts/check_hosts.py"
 
 [tasks.test]
 alias = "t"
-description = "Run offline tests with the coverage gate"
+description = "Run offline tests with branch coverage"
 env.TZ = "UTC"
 run = "uv run --locked pytest -q --cov --cov-report="
 

@@ -1,143 +1,51 @@
 """Parse Markdown sources, ``_*.md`` partials, and DAG inheritance."""
 
-import re
 import stat
 from collections.abc import Set as AbstractSet
 from copy import deepcopy
-from dataclasses import dataclass, field
-from io import StringIO
 from pathlib import Path
 
-from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
-from ruamel.yaml.error import YAMLError
 
 from supagents.config import DEFAULT_TARGETS, Config, Scope, source_root
+from supagents.frontmatter import (
+    BODY_SLOT,
+    DIRECTIVES,
+    PARTIAL_FILENAME_RE,
+    SOURCE_FILENAME_RE,
+    InheritedPartialError,
+    ParseError,
+    Source,
+    TargetBlock,
+    compute_body,
+    compute_frontmatter,
+    dump_yaml,
+    parse_extends,
+    split_frontmatter,
+)
+from supagents.frontmatter import parse_frontmatter as _parse_frontmatter
 
-SOURCE_FILENAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*\.md$")
-PARTIAL_FILENAME_RE = re.compile(r"^_[a-z0-9][a-z0-9_-]*\.md$")
-BODY_SLOT = "{{BODY}}"
-DIRECTIVES: tuple[str, ...] = ("OUTPUT", "APPEND_BODY")
-
-
-class ParseError(Exception):
-    """Raised when a source or partial cannot be parsed and must be skipped."""
-
-
-class InheritedPartialError(ParseError):
-    """Raised when a source or partial depends on an already-reported partial failure."""
-
-
-@dataclass(slots=True)
-class TargetBlock:
-    """One target's parsed frontmatter and directives."""
-
-    frontmatter: CommentedMap
-    output: str | None = None
-    append_body: str | None = None
-
-
-@dataclass(slots=True)
-class Source:
-    """A parsed source file ready to be rendered for each target."""
-
-    path: Path
-    name: str
-    rel_path: Path
-    shared_frontmatter: CommentedMap
-    body: str
-    targets: dict[str, TargetBlock] = field(default_factory=dict)
-    warnings: list[str] = field(default_factory=list)
-    errors: list[str] = field(default_factory=list)
-    disabled_targets: set[str] = field(default_factory=set)
-
-
-def _make_yaml() -> YAML:
-    """Return a fresh round-trip YAML parser/dumper with project formatting."""
-    yaml = YAML(typ="rt")
-    yaml.indent(mapping=2, sequence=4, offset=2)
-    yaml.preserve_quotes = True
-    yaml.width = 4096
-    return yaml
-
-
-def dump_yaml(data: CommentedMap) -> str:
-    """Dump a frontmatter mapping using project conventions."""
-    sio = StringIO()
-    try:
-        _make_yaml().dump(data, sio)
-    except (YAMLError, RecursionError) as e:
-        raise ParseError(f"frontmatter cannot be represented as YAML: {e}") from e
-    return sio.getvalue()
-
-
-def split_frontmatter(text: str) -> tuple[str, str]:
-    """Split source text into ``(frontmatter, body)``.
-
-    Raises ``ParseError`` if the delimiters are missing or malformed.
-    """
-    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    if lines[0].rstrip() != "---":
-        raise ParseError("source must begin with '---' frontmatter delimiter")
-    for i, line in enumerate(lines[1:], start=1):
-        if line.rstrip() == "---":
-            return "\n".join(lines[1:i]), "\n".join(lines[i + 1 :]).strip("\n")
-    raise ParseError("missing closing '---' frontmatter delimiter")
-
-
-def _parse_frontmatter(text: str) -> CommentedMap:
-    """Load YAML frontmatter as a ``CommentedMap`` (empty if blank)."""
-    if not text.strip():
-        return CommentedMap()
-    try:
-        result = _make_yaml().load(text)
-    except (YAMLError, RecursionError) as e:
-        raise ParseError(f"invalid YAML frontmatter: {e}") from e
-    if result is None:
-        return CommentedMap()
-    if not isinstance(result, CommentedMap):
-        raise ParseError("frontmatter must be a YAML mapping at the top level")
-    return result
-
-
-def compute_frontmatter(shared: CommentedMap, target_fm: CommentedMap) -> CommentedMap:
-    """Merge shared + target frontmatter; target overrides; shared keys keep their position."""
-    out = CommentedMap()
-    for mapping in (shared, target_fm):
-        for k, v in mapping.items():
-            out[k] = deepcopy(v)
-    return out
-
-
-def compute_body(shared_body: str, append_body: str | None) -> str:
-    """Concatenate shared body + optional ``APPEND_BODY``, separated by one blank line."""
-    if not append_body:
-        return shared_body
-    tail = append_body.strip("\n")
-    if not tail:
-        return shared_body
-    return f"{shared_body.rstrip('\n')}\n\n{tail}"
-
-
-def parse_extends(value: object) -> list[str]:
-    """Normalize and validate an ``extends`` partial reference or list."""
-    if isinstance(value, str):
-        items = [value]
-    elif isinstance(value, list) and value and all(isinstance(item, str) for item in value):
-        items = list(value)
-    else:
-        raise ParseError("'extends' must be a partial name or non-empty list of partial names")
-    out: list[str] = []
-    for raw in items:
-        if not raw or raw != raw.strip() or "/" in raw or "\\" in raw:
-            raise ParseError(f"invalid partial reference in 'extends': {raw!r}")
-        filename = raw if raw.endswith(".md") else f"{raw}.md"
-        if not PARTIAL_FILENAME_RE.match(filename):
-            raise ParseError(
-                f"invalid partial reference in 'extends': {raw!r}; expected '_name' or '_name.md'"
-            )
-        out.append(filename)
-    return out
+__all__ = [
+    "BODY_SLOT",
+    "DIRECTIVES",
+    "PARTIAL_FILENAME_RE",
+    "SOURCE_FILENAME_RE",
+    "InheritedPartialError",
+    "ParseError",
+    "Source",
+    "TargetBlock",
+    "_parse_frontmatter",
+    "collect_sources",
+    "compute_body",
+    "compute_frontmatter",
+    "dump_yaml",
+    "iter_markdown_files",
+    "merge_sources",
+    "parse_extends",
+    "parse_source",
+    "resolve_inheritance",
+    "split_frontmatter",
+]
 
 
 def _parse_target_block(name: str, value: object, src: Source) -> TargetBlock | None:
@@ -185,37 +93,7 @@ def _parse_target_block(name: str, value: object, src: Source) -> TargetBlock | 
     return TargetBlock(frontmatter=fm, output=output, append_body=append_body)
 
 
-def _parse_single(
-    path: Path, root: Path, known_targets: AbstractSet[str], *, partial: bool = False
-) -> tuple[Source, list[str]]:
-    """Parse one concrete source or ``_*.md`` partial without resolving ``extends``."""
-    pattern = PARTIAL_FILENAME_RE if partial else SOURCE_FILENAME_RE
-    if not pattern.match(path.name):
-        kind = "partial" if partial else "source"
-        raise ParseError(f"{kind} filename must match {pattern.pattern} (got {path.name!r})")
-
-    text = path.read_text(encoding="utf-8").removeprefix("\ufeff")
-    fm_text, body = split_frontmatter(text)
-    fm = _parse_frontmatter(fm_text)
-    extends_list = parse_extends(fm["extends"]) if "extends" in fm else []
-
-    if not partial and not extends_list and not body.strip():
-        raise ParseError("body must contain non-whitespace content")
-    if partial and body.count(BODY_SLOT) > 1:
-        raise ParseError("partial body may contain at most one {{BODY}} placeholder")
-
-    try:
-        rel_path = path.resolve().relative_to(root.resolve())
-    except ValueError:
-        rel_path = Path(path.name)
-
-    src = Source(
-        path=path,
-        name=path.stem,
-        rel_path=rel_path,
-        shared_frontmatter=CommentedMap(),
-        body=body,
-    )
+def _populate_source_fields(src: Source, fm: CommentedMap, known_targets: AbstractSet[str]) -> None:
     for key, value in fm.items():
         if not isinstance(key, str):
             src.warnings.append(f"non-string top-level key {key!r} ignored")
@@ -239,9 +117,36 @@ def _parse_single(
         else:
             src.disabled_targets.add(key)
 
+
+def _parse_single(
+    path: Path, root: Path, known_targets: AbstractSet[str], *, partial: bool = False
+) -> tuple[Source, list[str]]:
+    """Parse one concrete source or ``_*.md`` partial without resolving ``extends``."""
+    pattern = PARTIAL_FILENAME_RE if partial else SOURCE_FILENAME_RE
+    if not pattern.match(path.name):
+        kind = "partial" if partial else "source"
+        raise ParseError(f"{kind} filename must match {pattern.pattern} (got {path.name!r})")
+
+    fm_text, body = split_frontmatter(path.read_text(encoding="utf-8").removeprefix("\ufeff"))
+    fm = _parse_frontmatter(fm_text)
+    extends_list = parse_extends(fm["extends"]) if "extends" in fm else []
+
+    if not partial and not extends_list and not body.strip():
+        raise ParseError("body must contain non-whitespace content")
+    if partial and body.count(BODY_SLOT) > 1:
+        raise ParseError("partial body may contain at most one {{BODY}} placeholder")
+
+    try:
+        rel_path = path.resolve().relative_to(root.resolve())
+    except ValueError:
+        rel_path = Path(path.name)
+
+    src = Source(
+        path=path, name=path.stem, rel_path=rel_path, shared_frontmatter=CommentedMap(), body=body
+    )
+    _populate_source_fields(src, fm, known_targets)
     if partial and (src.errors or src.warnings):
-        first = (src.errors or src.warnings)[0]
-        raise ParseError(f"invalid partial {path.name}: {first}")
+        raise ParseError(f"invalid partial {path.name}: {(src.errors or src.warnings)[0]}")
     return src, extends_list
 
 
@@ -296,6 +201,54 @@ def merge_sources(base: Source, child: Source, *, is_partial: bool) -> Source:
     )
 
 
+def _get_raw_source(
+    target_path: Path,
+    root: Path,
+    known_targets: AbstractSet[str],
+    cache: dict[Path, tuple[Source, list[str]]],
+    *,
+    is_part: bool,
+) -> tuple[Source, list[str]]:
+    if not is_part:
+        return _parse_single(target_path, root, known_targets, partial=False)
+    if target_path.is_symlink():
+        raise ParseError(f"refusing symlinked partial: {target_path.name}")
+    resolved = target_path.resolve()
+    if resolved not in cache:
+        cache[resolved] = _parse_single(target_path, root, known_targets, partial=True)
+    return cache[resolved]
+
+
+def _visit_partial(
+    partial_path: Path,
+    root: Path,
+    known_targets: AbstractSet[str],
+    cache: dict[Path, tuple[Source, list[str]]],
+    failed_partials: AbstractSet[Path] | None,
+    visiting: tuple[Path, ...],
+    seen: set[Path],
+    ordered: list[Source],
+) -> None:
+    if failed_partials is not None and partial_path in failed_partials:
+        raise InheritedPartialError(f"inherited partial failed: {partial_path.name}")
+    if not partial_path.is_symlink() and not partial_path.is_file():
+        raise ParseError(f"extended partial does not exist: {partial_path.name}")
+    raw_src, parent_refs = _get_raw_source(partial_path, root, known_targets, cache, is_part=True)
+    resolved = partial_path.resolve()
+    if resolved in visiting:
+        cycle = " -> ".join(p.name for p in (*visiting, resolved))
+        raise ParseError(f"cyclic partial inheritance: {cycle}")
+    if resolved in seen:
+        return
+    next_visiting = (*visiting, resolved)
+    for ref in parent_refs:
+        _visit_partial(
+            root / ref, root, known_targets, cache, failed_partials, next_visiting, seen, ordered
+        )
+    seen.add(resolved)
+    ordered.append(raw_src)
+
+
 def resolve_inheritance(
     path: Path,
     root: Path,
@@ -307,41 +260,7 @@ def resolve_inheritance(
 ) -> Source:
     """Parse ``path`` and apply deduplicated post-order ``extends`` ancestors."""
     cache = raw_cache if raw_cache is not None else {}
-
-    def _get_raw(target_path: Path, is_part: bool) -> tuple[Source, list[str]]:
-        if not is_part:
-            return _parse_single(target_path, root, known_targets, partial=False)
-        if target_path.is_symlink():
-            raise ParseError(f"refusing symlinked partial: {target_path.name}")
-        resolved = target_path.resolve()
-        if resolved not in cache:
-            cache[resolved] = _parse_single(target_path, root, known_targets, partial=True)
-        return cache[resolved]
-
-    def _visit_partial(
-        partial_path: Path,
-        visiting: tuple[Path, ...],
-        seen: set[Path],
-        ordered: list[Source],
-    ) -> None:
-        if failed_partials is not None and partial_path in failed_partials:
-            raise InheritedPartialError(f"inherited partial failed: {partial_path.name}")
-        if not partial_path.is_symlink() and not partial_path.is_file():
-            raise ParseError(f"extended partial does not exist: {partial_path.name}")
-        raw_src, parent_refs = _get_raw(partial_path, True)
-        resolved = partial_path.resolve()
-        if resolved in visiting:
-            cycle = " -> ".join(p.name for p in (*visiting, resolved))
-            raise ParseError(f"cyclic partial inheritance: {cycle}")
-        if resolved in seen:
-            return
-        next_visiting = (*visiting, resolved)
-        for ref in parent_refs:
-            _visit_partial(root / ref, next_visiting, seen, ordered)
-        seen.add(resolved)
-        ordered.append(raw_src)
-
-    raw_leaf, leaf_extends = _get_raw(path, partial)
+    raw_leaf, leaf_extends = _get_raw_source(path, root, known_targets, cache, is_part=partial)
     if not leaf_extends:
         return raw_leaf
 
@@ -349,7 +268,9 @@ def resolve_inheritance(
     seen: set[Path] = set()
     ancestors: list[Source] = []
     for ref in leaf_extends:
-        _visit_partial(root / ref, visiting, seen, ancestors)
+        _visit_partial(
+            root / ref, root, known_targets, cache, failed_partials, visiting, seen, ancestors
+        )
 
     acc = ancestors[0]
     for ancestor in ancestors[1:]:
@@ -377,6 +298,57 @@ def iter_markdown_files(root: Path, *, partial: bool = False) -> list[Path]:
     )
 
 
+def _resolve_collect_root(
+    scope: Scope, cwd: Path, source_dir: Path | None
+) -> tuple[Path | None, list[tuple[Path, str]]]:
+    if source_dir is None:
+        return source_root(scope, cwd), []
+    try:
+        root = source_dir.expanduser()
+        is_dir = root.is_dir()
+    except (OSError, RuntimeError) as e:
+        return None, [(source_dir, str(e))]
+    return (root, []) if is_dir else (None, [(root, "source directory does not exist")])
+
+
+def _validate_partials(
+    partial_paths: list[Path],
+    root: Path,
+    known_targets: AbstractSet[str],
+    fatal_errors: list[tuple[Path, str]],
+) -> tuple[dict[Path, tuple[Source, list[str]]], set[Path]]:
+    raw_cache: dict[Path, tuple[Source, list[str]]] = {}
+    failed: set[Path] = set()
+    for ppath in partial_paths:
+        if ppath.is_symlink():
+            fatal_errors.append((ppath, f"refusing symlinked partial: {ppath.name}"))
+            failed.add(ppath)
+            continue
+        try:
+            raw_cache[ppath.resolve()] = _parse_single(ppath, root, known_targets, partial=True)
+        except (ParseError, OSError, UnicodeError) as e:
+            fatal_errors.append((ppath, str(e)))
+            failed.add(ppath)
+    for ppath in partial_paths:
+        if ppath in failed:
+            continue
+        try:
+            resolve_inheritance(
+                ppath,
+                root,
+                known_targets,
+                partial=True,
+                raw_cache=raw_cache,
+                failed_partials=failed,
+            )
+        except InheritedPartialError:
+            failed.add(ppath)
+        except (ParseError, OSError, UnicodeError) as e:
+            fatal_errors.append((ppath, str(e)))
+            failed.add(ppath)
+    return raw_cache, failed
+
+
 def collect_sources(
     scope: Scope, config: Config, cwd: Path, source_dir: Path | None = None
 ) -> tuple[list[Source], list[Path], list[tuple[Path, str]]]:
@@ -384,20 +356,9 @@ def collect_sources(
 
     Returns ``(sources, partial_paths, fatal_errors)``.
     """
-    if source_dir is not None:
-        try:
-            root = source_dir.expanduser()
-            is_dir = root.is_dir()
-        except (OSError, RuntimeError) as e:
-            return [], [], [(source_dir, str(e))]
-        if not is_dir:
-            return [], [], [(root, "source directory does not exist")]
-    else:
-        root = source_root(scope, cwd)
-
-    sources: list[Source] = []
-    fatal_errors: list[tuple[Path, str]] = []
-    known_targets = set(config.targets)
+    root, root_errors = _resolve_collect_root(scope, cwd, source_dir)
+    if root is None:
+        return [], [], root_errors
     try:
         paths = iter_markdown_files(root, partial=False)
         partial_paths = iter_markdown_files(root, partial=True)
@@ -408,38 +369,12 @@ def collect_sources(
     except OSError as e:
         return [], [], [(root, str(e))]
 
-    raw_cache: dict[Path, tuple[Source, list[str]]] = {}
-    failed_partials: set[Path] = set()
-
-    for ppath in partial_paths:
-        if ppath.is_symlink():
-            fatal_errors.append((ppath, f"refusing symlinked partial: {ppath.name}"))
-            failed_partials.add(ppath)
-            continue
-        try:
-            raw_cache[ppath.resolve()] = _parse_single(ppath, root, known_targets, partial=True)
-        except (ParseError, OSError, UnicodeError) as e:
-            fatal_errors.append((ppath, str(e)))
-            failed_partials.add(ppath)
-
-    for ppath in partial_paths:
-        if ppath in failed_partials:
-            continue
-        try:
-            resolve_inheritance(
-                ppath,
-                root,
-                known_targets,
-                partial=True,
-                raw_cache=raw_cache,
-                failed_partials=failed_partials,
-            )
-        except InheritedPartialError:
-            failed_partials.add(ppath)
-        except (ParseError, OSError, UnicodeError) as e:
-            fatal_errors.append((ppath, str(e)))
-            failed_partials.add(ppath)
-
+    known_targets = set(config.targets)
+    fatal_errors: list[tuple[Path, str]] = []
+    raw_cache, failed_partials = _validate_partials(
+        partial_paths, root, known_targets, fatal_errors
+    )
+    sources: list[Source] = []
     for path in paths:
         try:
             src = resolve_inheritance(
