@@ -122,7 +122,9 @@ def test_diff_previews_additions_and_edits_without_writes(
     assert result.exit_code == 0, result.output
     assert "--- /dev/null" in result.stdout
     assert "+name: code_investigator" in result.stdout
-    assert "-> CLAUDE ->" in result.stdout
+    assert "SOURCE" in result.stdout
+    assert "CLAUDE" in result.stdout
+    assert "would write" in result.stdout
     assert not any(path.exists() for path in ci_outputs)
     assert run_cli("build", "--project", cwd=ci_workspace).exit_code == 0
     source = ci_workspace / ".agents/supagents/code_investigator.md"

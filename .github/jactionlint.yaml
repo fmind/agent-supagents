@@ -1,5 +1,6 @@
 # Docs: https://jactionlint.jdx.dev/config
+profile: pedantic
 rules:
-  # Dependabot runs security updates only; upgrade-tools owns routine version updates.
+  # dependabot.yml sets open-pull-requests-limit: 0 for security-updates-only mode;
+  # verify directories: ["/", "/.github/actions/**/*"] explicitly when composite actions exist.
   dependabot-missing-actions-update: off
-  action-release-cooldown: off
