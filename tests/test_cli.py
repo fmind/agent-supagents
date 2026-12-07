@@ -40,9 +40,7 @@ def test_root_and_subcommand_help_side_effect_free(
         assert cmd in sub.stdout
 
 
-def test_version_flag_side_effect_free(
-    run_cli: RunCLI, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def test_version_flag_side_effect_free(run_cli: RunCLI, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     bad_cfg = tmp_path / "supagents" / "config.yaml"
     bad_cfg.parent.mkdir(parents=True)
     bad_cfg.write_text("not: [valid\n", encoding="utf-8")
@@ -94,7 +92,11 @@ def test_broken_pipe_preserves_failure_exit_code_on_check(
 ) -> None:
     # Unbuilt workspace causes check to fail (drift). A BrokenPipeError while
     # writing stdout must still exit 1 rather than masking drift with exit 0.
-    monkeypatch.setattr(cli, "_out", lambda *_a, **_k: (_ for _ in ()).throw(BrokenPipeError()))
+    class BrokenStdout(StringIO):
+        def write(self, _s: str) -> int:
+            raise BrokenPipeError("closed stdout")
+
+    monkeypatch.setattr(sys, "stdout", BrokenStdout())
     result = run_cli("check", "--project", "--diff", cwd=ci_workspace)
     assert result.exit_code == 1
     assert "Traceback" not in result.stderr
@@ -102,18 +104,14 @@ def test_broken_pipe_preserves_failure_exit_code_on_check(
 
 @pytest.mark.parametrize("flag", ["--source-dir", "--config"])
 @pytest.mark.parametrize("bad_value", ["", "   ", "bad\x00path"])
-def test_empty_or_nul_path_flags_exit_2(
-    run_cli: RunCLI, tmp_path: Path, flag: str, bad_value: str
-) -> None:
+def test_empty_or_nul_path_flags_exit_2(run_cli: RunCLI, tmp_path: Path, flag: str, bad_value: str) -> None:
     result = run_cli("clean", "--project", flag, bad_value, cwd=tmp_path)
     assert result.exit_code == 2
     assert result.stdout == ""
     assert "non-empty" in result.stderr
 
 
-def test_check_json_reports_orphan_scan_skipped(
-    run_cli: RunCLI, tmp_path: Path, make_source: MakeSource
-) -> None:
+def test_check_json_reports_orphan_scan_skipped(run_cli: RunCLI, tmp_path: Path, make_source: MakeSource) -> None:
     make_source("agent.md", "---\nCLAUDE: {}\nTYPO: {}\n---\nBody.\n")
     assert run_cli("build", "--project", cwd=tmp_path).exit_code == 0
     checked = run_cli("check", "--project", "--json", cwd=tmp_path)
@@ -141,7 +139,12 @@ def test_clean_completes_all_unlinks_even_when_stdout_pipe_breaks(
 ) -> None:
     assert run_cli("build", "--project", cwd=ci_workspace).exit_code == 0
     (ci_workspace / ".agents" / "supagents" / "code_investigator.md").unlink()
-    monkeypatch.setattr(cli, "_out", lambda *_a, **_k: (_ for _ in ()).throw(BrokenPipeError()))
+
+    class BrokenStdout(StringIO):
+        def write(self, _s: str) -> int:
+            raise BrokenPipeError("closed stdout")
+
+    monkeypatch.setattr(sys, "stdout", BrokenStdout())
 
     result = run_cli("clean", "--project", cwd=ci_workspace)
     assert result.exit_code == 0
@@ -172,6 +175,7 @@ def test_tty_color_honors_no_color_term_dumb_and_json(
 
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.delenv("FORCE_COLOR", raising=False)
+    monkeypatch.delenv("CLICOLOR_FORCE", raising=False)
     monkeypatch.setenv("TERM", "xterm-256color")
     code, out, _ = invoke_tty("build", "--project", "--dry-run")
     assert code == 0
@@ -209,9 +213,7 @@ def test_tty_color_honors_no_color_term_dumb_and_json(
     assert forced_off.exit_code == 0
     assert "\033[" not in forced_off.stdout
 
-    err_off = run_cli(
-        "list", "--project", "--source-dir", "missing", "--no-color", cwd=ci_workspace
-    )
+    err_off = run_cli("list", "--project", "--source-dir", "missing", "--no-color", cwd=ci_workspace)
     assert err_off.exit_code == 1
     assert "\033[" not in err_off.stderr
 
@@ -219,9 +221,7 @@ def test_tty_color_honors_no_color_term_dumb_and_json(
 def test_broken_cwd_and_broken_stderr_pipe_handled_cleanly(
     run_cli: RunCLI, ci_workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(
-        Path, "cwd", classmethod(lambda _cls: (_ for _ in ()).throw(OSError("cwd gone")))
-    )
+    monkeypatch.setattr(Path, "cwd", classmethod(lambda _cls: (_ for _ in ()).throw(OSError("cwd gone"))))
     bad_cwd = run_cli("list", "--project")
     assert bad_cwd.exit_code == 1
     assert "cannot determine working directory" in bad_cwd.stderr
@@ -260,9 +260,7 @@ def test_build_mutually_exclusive_checked_before_config_load(
     assert "supagents build" in result.stderr
 
 
-def test_build_acceptance_canonical(
-    run_cli: RunCLI, ci_workspace: Path, ci_outputs: list[Path]
-) -> None:
+def test_build_acceptance_canonical(run_cli: RunCLI, ci_workspace: Path, ci_outputs: list[Path]) -> None:
     result = run_cli("build", "--project", cwd=ci_workspace)
     assert result.exit_code == 0, result.output
     for path in ci_outputs:
@@ -338,9 +336,7 @@ def test_clean_auto_global_requires_consent_unless_yes_or_explicit(
     assert not orphan.exists()
 
 
-def test_clean_surfaces_causal_source_diagnostics(
-    run_cli: RunCLI, tmp_path: Path, make_source: MakeSource
-) -> None:
+def test_clean_surfaces_causal_source_diagnostics(run_cli: RunCLI, tmp_path: Path, make_source: MakeSource) -> None:
     make_source("bad_agent.md", "---\nCLAUDE: {}\nTYPO: {}\n---\nBody.\n")
     result = run_cli("clean", "--project", cwd=tmp_path)
     assert result.exit_code == 1
@@ -356,14 +352,25 @@ def test_scope_auto_detect_project(run_cli: RunCLI, ci_workspace: Path) -> None:
     assert (ci_workspace / ".claude" / "agents" / "code_investigator.md").exists()
 
 
-def test_scope_auto_detect_global_when_no_project_dir(run_cli: RunCLI, tmp_path: Path) -> None:
+def test_scope_auto_detect_global_when_no_project_dir(run_cli: RunCLI, isolated_home: Path, tmp_path: Path) -> None:
+    global_src = isolated_home / ".agents" / "supagents"
+    global_src.mkdir(parents=True)
+    (global_src / "agent.md").write_text("---\nname: agent\nCLAUDE: {}\n---\nBody.\n", encoding="utf-8")
     result = run_cli("build", cwd=tmp_path)
     assert result.exit_code == 0, result.output
+    assert "Scope: global (auto-detected)" in result.stderr
+    assert (isolated_home / ".claude" / "agents" / "agent.md").is_file()
 
 
-def test_build_global_flag_explicit(run_cli: RunCLI, tmp_path: Path) -> None:
-    result = run_cli("build", "--global", cwd=tmp_path)
+def test_build_global_flag_explicit(run_cli: RunCLI, isolated_home: Path, ci_workspace: Path) -> None:
+    global_src = isolated_home / ".agents" / "supagents"
+    global_src.mkdir(parents=True)
+    (global_src / "agent.md").write_text("---\nname: agent\nCLAUDE: {}\n---\nBody.\n", encoding="utf-8")
+    result = run_cli("build", "--global", cwd=ci_workspace)
     assert result.exit_code == 0, result.output
+    assert "Scope: global (explicit)" in result.stderr
+    assert (isolated_home / ".claude" / "agents" / "agent.md").is_file()
+    assert not (ci_workspace / ".claude").exists()
 
 
 @pytest.mark.parametrize(
@@ -396,17 +403,13 @@ def test_build_malformed_source_exits_1_with_clean_stdout(
     assert "ERROR" in result.stderr
 
 
-def test_build_target_error_exits_1(
-    run_cli: RunCLI, tmp_path: Path, make_source: MakeSource
-) -> None:
+def test_build_target_error_exits_1(run_cli: RunCLI, tmp_path: Path, make_source: MakeSource) -> None:
     make_source("agent.md", "---\nname: agent\nCLAUDE:\n  OUTPUT: [not, a, string]\n---\nbody\n")
     result = run_cli("build", "--project", cwd=tmp_path)
     assert result.exit_code == 1
 
 
-def test_build_prints_source_warnings(
-    run_cli: RunCLI, tmp_path: Path, make_source: MakeSource
-) -> None:
+def test_build_prints_source_warnings(run_cli: RunCLI, tmp_path: Path, make_source: MakeSource) -> None:
     make_source(
         "agent.md",
         "---\nname: agent\nCLAUDE:\n  model: sonnet\nFOO:\n  bar: baz\n---\nbody\n",
@@ -417,9 +420,7 @@ def test_build_prints_source_warnings(
     assert "FOO" in result.stderr
 
 
-def test_build_preserves_brackets_and_emoji_shortcodes_verbatim(
-    run_cli: RunCLI, tmp_path: Path
-) -> None:
+def test_build_preserves_brackets_and_emoji_shortcodes_verbatim(run_cli: RunCLI, tmp_path: Path) -> None:
     workspace = tmp_path / "[draft]"
     (workspace / ".agents" / "supagents").mkdir(parents=True)
     (workspace / ".agents" / "supagents" / "agent.md").write_text(
@@ -453,9 +454,7 @@ def test_no_color_and_term_dumb_emit_no_ansi(
     assert "\033[" not in res2.stderr
 
 
-def test_json_and_quiet_modes_across_commands(
-    run_cli: RunCLI, tmp_path: Path, make_source: MakeSource
-) -> None:
+def test_json_and_quiet_modes_across_commands(run_cli: RunCLI, tmp_path: Path, make_source: MakeSource) -> None:
     init_res = run_cli("init", "reviewer", "--project", "-t", "claude", "--json", cwd=tmp_path)
     assert init_res.exit_code == 0, init_res.output
     init_data = json.loads(init_res.stdout)
@@ -498,9 +497,7 @@ def test_json_and_quiet_modes_across_commands(
     assert "ERROR" in bad_res.stderr
 
 
-def test_cli_expands_tilde_in_config_and_source_dir(
-    run_cli: RunCLI, tmp_path: Path, isolated_home: Path
-) -> None:
+def test_cli_expands_tilde_in_config_and_source_dir(run_cli: RunCLI, tmp_path: Path, isolated_home: Path) -> None:
     src_dir = isolated_home / "supagents-src"
     src_dir.mkdir()
     (src_dir / "agent.md").write_text("---\nname: agent\nCLAUDE: {}\n---\nbody\n", encoding="utf-8")
@@ -526,9 +523,7 @@ def test_clean_nothing_to_clean(run_cli: RunCLI, tmp_path: Path, project_source_
     assert "Nothing to clean" in result.stdout
 
 
-def test_clean_unlink_failure_exits_1(
-    run_cli: RunCLI, monkeypatch: pytest.MonkeyPatch, ci_workspace: Path
-) -> None:
+def test_clean_unlink_failure_exits_1(run_cli: RunCLI, monkeypatch: pytest.MonkeyPatch, ci_workspace: Path) -> None:
     run_cli("build", "--project", cwd=ci_workspace)
     (ci_workspace / ".agents" / "supagents" / "code_investigator.md").unlink()
 
@@ -590,9 +585,7 @@ def test_build_config_flag_redirects_output(run_cli: RunCLI, ci_workspace: Path)
         "targets:\n  claude:\n    project_path: .alt-claude/agents\n",
         encoding="utf-8",
     )
-    result = run_cli(
-        "build", "--project", "--config", str(cfg), "--target", "CLAUDE", cwd=ci_workspace
-    )
+    result = run_cli("build", "--project", "--config", str(cfg), "--target", "CLAUDE", cwd=ci_workspace)
     assert result.exit_code == 0, result.output
     assert (ci_workspace / ".alt-claude" / "agents" / "code_investigator.md").exists()
     assert not (ci_workspace / ".claude" / "agents" / "code_investigator.md").exists()
@@ -678,9 +671,7 @@ def test_list_shows_sources_and_targets(run_cli: RunCLI, ci_workspace: Path) -> 
     assert "COPILOT" in result.stdout
 
 
-def test_list_preserves_long_output_paths_without_truncation(
-    run_cli: RunCLI, tmp_path: Path
-) -> None:
+def test_list_preserves_long_output_paths_without_truncation(run_cli: RunCLI, tmp_path: Path) -> None:
     workspace = tmp_path / ("deep" * 30)
     (workspace / ".agents" / "supagents").mkdir(parents=True)
     (workspace / ".agents" / "supagents" / "agent.md").write_text(
@@ -720,3 +711,100 @@ def test_list_prints_fatal_errors(run_cli: RunCLI, tmp_path: Path, make_source: 
     assert result.exit_code == 1, result.output
     assert result.stdout == ""
     assert "ERROR" in result.stderr
+
+
+def test_verbose_does_not_mislabel_aborted_or_failed_plans_as_unchanged(
+    run_cli: RunCLI,
+    tmp_path: Path,
+    make_source: MakeSource,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    make_source("agent.md", "---\nCLAUDE: {}\nTYPO: {}\n---\nBody.\n")
+    strict_res = run_cli("build", "--project", "--strict", "--verbose", cwd=tmp_path)
+    assert strict_res.exit_code == 1
+    assert strict_res.stdout.splitlines() == ["Summary: 0 written, 0 unchanged, 0 obsolete, 1 warnings, 0 errors"]
+
+    # Mid-build OSError on the second target must not report targets 2 and 3 as unchanged.
+    make_source("agent.md", "---\nCLAUDE: {}\nGEMINI: {}\nGROK: {}\n---\nBody.\n")
+    real_write = core.atomic_write
+
+    def fail_second(path: Path, content: str, *, skip_if_unchanged: bool = True) -> bool:
+        if "gemini" in str(path):
+            raise OSError("disk full")
+        return real_write(path, content, skip_if_unchanged=skip_if_unchanged)
+
+    monkeypatch.setattr(core, "atomic_write", fail_second)
+    mid_res = run_cli("build", "--project", "--verbose", cwd=tmp_path)
+    assert mid_res.exit_code == 1
+    assert "disk full" in mid_res.stderr
+    table_lines = [line for line in mid_res.stdout.splitlines() if not line.startswith("Summary")]
+    assert not any("unchanged" in line for line in table_lines)
+    assert "1 written, 0 unchanged" in mid_res.stdout
+
+
+def test_init_includes_configured_custom_targets_and_absolute_json_path(run_cli: RunCLI, tmp_path: Path) -> None:
+    cfg = tmp_path / "supagents.yaml"
+    cfg.write_text(
+        "targets:\n  PI:\n    global_path: ~/.pi/agent/agents\n    project_path: .pi/agents\n",
+        encoding="utf-8",
+    )
+    res = run_cli("init", "reviewer", "--project", "--source-dir", "inputs", "-c", str(cfg), "--json", cwd=tmp_path)
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.stdout)
+    assert "PI" in data["targets"]
+    assert Path(data["path"]).is_absolute()
+    assert Path(data["path"]).parent == Path(data["source_dir"])
+    assert "PI: {}" in Path(data["path"]).read_text(encoding="utf-8")
+
+
+def test_check_with_drift_and_unreadable_output_dir_reports_failing_dir(
+    run_cli: RunCLI, ci_workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (ci_workspace / ".claude" / "agents").mkdir(parents=True)
+    original = Path.iterdir
+
+    def denied(path: Path):
+        if path == ci_workspace / ".claude" / "agents":
+            raise PermissionError("output dir denied")
+        return original(path)
+
+    monkeypatch.setattr(Path, "iterdir", denied)
+    summary = core.check("project", cwd=ci_workspace)
+    assert summary.orphan_scan_skipped is True
+    assert any(p == ci_workspace / ".claude" / "agents" for p, _ in summary.fatal_errors)
+
+    res = run_cli("check", "--project", cwd=ci_workspace)
+    assert res.exit_code == 1
+    assert res.stdout == ""
+    assert str(ci_workspace / ".claude" / "agents") in res.stderr
+    assert "output dir denied" in res.stderr
+
+
+def test_clean_rechecks_marker_before_unlink(
+    run_cli: RunCLI,
+    isolated_home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    global_src = isolated_home / ".agents" / "supagents"
+    global_src.mkdir(parents=True)
+    src = global_src / "agent.md"
+    src.write_text("---\nname: agent\nCLAUDE: {}\n---\nBody.\n", encoding="utf-8")
+    assert run_cli("build", "--global", cwd=tmp_path).exit_code == 0
+    orphan = isolated_home / ".claude" / "agents" / "agent.md"
+    src.unlink()
+
+    class SwappingTTY(StringIO):
+        def isatty(self) -> bool:
+            return True
+
+        def readline(self, size: int = -1) -> str:
+            # Simulate orphan being replaced by a handwritten file while waiting on prompt.
+            orphan.write_text("---\nname: agent\n---\nHandwritten now.\n", encoding="utf-8")
+            return "y\n"
+
+    monkeypatch.setattr(sys, "stdin", SwappingTTY())
+    res = run_cli("clean", cwd=tmp_path)
+    assert res.exit_code == 1
+    assert "refusing to remove" in res.stderr
+    assert orphan.read_text(encoding="utf-8").endswith("Handwritten now.\n")

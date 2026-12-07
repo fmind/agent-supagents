@@ -47,6 +47,7 @@ def isolated_home(
     monkeypatch.setenv("USERPROFILE", str(home))  # Windows fallback used by expanduser
     monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.delenv("FORCE_COLOR", raising=False)
+    monkeypatch.delenv("CLICOLOR_FORCE", raising=False)
     monkeypatch.delenv("PYTHON_COLORS", raising=False)
     return home
 

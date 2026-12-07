@@ -29,9 +29,7 @@ def test_init_custom_target_and_unknown_target(tmp_path: Path, run_cli: RunCLI) 
         "targets:\n  CUSTOM:\n    project_path: .custom\n    global_path: ~/.custom\n",
         encoding="utf-8",
     )
-    result = run_cli(
-        "init", "reviewer", "--project", "-c", str(config), "-t", "custom", cwd=tmp_path
-    )
+    result = run_cli("init", "reviewer", "--project", "-c", str(config), "-t", "custom", cwd=tmp_path)
     assert result.exit_code == 0, result.output
     source = tmp_path / ".agents/supagents/reviewer.md"
     text = source.read_text(encoding="utf-8")
@@ -71,9 +69,7 @@ def test_scaffold_quotes_custom_target_keys(tmp_path: Path, target: str, run_cli
 
 
 @pytest.mark.parametrize("command", ["check", "clean"])
-def test_overlapping_output_directory_preserves_marked_source(
-    tmp_path: Path, command: str, run_cli: RunCLI
-) -> None:
+def test_overlapping_output_directory_preserves_marked_source(tmp_path: Path, command: str, run_cli: RunCLI) -> None:
     root = tmp_path / "inputs"
     root.mkdir()
     source = root / "reviewer.md"
@@ -99,9 +95,7 @@ def test_check_reports_missing_modified_and_obsolete_without_writes(
     assert run_cli("build", "--project", cwd=ci_workspace).exit_code == 0
     missing, modified, original = ci_outputs
     missing.unlink()
-    modified.write_text(
-        modified.read_text(encoding="utf-8") + "Changed locally.\n", encoding="utf-8"
-    )
+    modified.write_text(modified.read_text(encoding="utf-8") + "Changed locally.\n", encoding="utf-8")
     orphan = original.with_name("retired.agent.md")
     orphan.write_bytes(original.read_bytes())
     before = {path: path.read_bytes() for path in (modified, original, orphan)}
@@ -139,9 +133,7 @@ def test_diff_previews_additions_and_edits_without_writes(
     assert all(path.read_bytes() == content for path, content in before.items())
 
 
-def test_strict_build_rejects_warnings_before_writing(
-    tmp_path: Path, make_source: MakeSource, run_cli: RunCLI
-) -> None:
+def test_strict_build_rejects_warnings_before_writing(tmp_path: Path, make_source: MakeSource, run_cli: RunCLI) -> None:
     make_source("reviewer.md", "---\nCLAUDE: {}\nTYPO: {}\n---\nReview.\n")
     result = run_cli("build", "--project", "--strict", cwd=tmp_path)
     assert result.exit_code == 1, result.output
@@ -166,9 +158,7 @@ def test_check_requires_existing_sources(tmp_path: Path, run_cli: RunCLI) -> Non
     assert run_cli("check", "--project", "--strict", cwd=tmp_path).exit_code == 0
 
 
-def test_check_filters_orphans_by_target(
-    ci_workspace: Path, ci_outputs: list[Path], run_cli: RunCLI
-) -> None:
+def test_check_filters_orphans_by_target(ci_workspace: Path, ci_outputs: list[Path], run_cli: RunCLI) -> None:
     run_cli("build", "--project", cwd=ci_workspace)
     orphan = ci_outputs[2].with_name("retired.agent.md")
     orphan.write_bytes(ci_outputs[2].read_bytes())
@@ -261,12 +251,7 @@ def test_partial_cli_list_build_check_clean_journey(tmp_path: Path, run_cli: Run
     )
     child = root / "security.md"
     child.write_text(
-        "---\n"
-        "extends: _reviewer\n"
-        "name: security\n"
-        "description: Audit security boundaries\n"
-        "---\n"
-        "Inspect threat paths.\n",
+        "---\nextends: _reviewer\nname: security\ndescription: Audit security boundaries\n---\nInspect threat paths.\n",
         encoding="utf-8",
     )
 

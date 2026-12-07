@@ -7,7 +7,7 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
-from supagents.cli_output import OutFn
+from supagents.cli_output import write_out
 
 _ROOT_EPILOG = """\
 Examples:
@@ -46,12 +46,8 @@ class _VersionAction(argparse.Action):
         dest: str = argparse.SUPPRESS,
         default: object = argparse.SUPPRESS,
         help: str | None = None,  # noqa: A002 - argparse.Action parameter name
-        out: OutFn | None = None,
     ) -> None:
-        self._out = out
-        super().__init__(
-            option_strings=option_strings, dest=dest, default=default, nargs=0, help=help
-        )
+        super().__init__(option_strings=option_strings, dest=dest, default=default, nargs=0, help=help)
 
     def __call__(
         self,
@@ -63,10 +59,7 @@ class _VersionAction(argparse.Action):
         del namespace, values, option_string
         from supagents import __version__
 
-        if self._out is not None:
-            self._out(f"supagents {__version__}")
-        else:
-            sys.stdout.write(f"supagents {__version__}\n")
+        write_out(f"supagents {__version__}")
         parser.exit(0)
 
 
@@ -112,9 +105,7 @@ def _add_shared_options(parser: argparse.ArgumentParser) -> None:
         metavar="DIR",
         help="Override the source directory; scope still selects outputs.",
     )
-    parser.add_argument(
-        "-q", "--quiet", action="store_true", help="Suppress routine status output."
-    )
+    parser.add_argument("-q", "--quiet", action="store_true", help="Suppress routine status output.")
     parser.add_argument(
         "--json",
         dest="as_json",
@@ -153,36 +144,27 @@ def _add_subcommand(
     return sub
 
 
-def build_cli_parser(handlers: Mapping[str, Handler], *, out: OutFn) -> argparse.ArgumentParser:
+def build_cli_parser(handlers: Mapping[str, Handler]) -> argparse.ArgumentParser:
     """Define the full CLI parser tree wired to ``handlers``."""
     parser = _configure_parser(
         argparse.ArgumentParser(
             prog="supagents",
-            description=(
-                "Maintain shared subagent instructions and generate native coding-tool "
-                "configurations."
-            ),
+            description=("Maintain shared subagent instructions and generate native coding-tool configurations."),
             epilog=_ROOT_EPILOG,
             formatter_class=argparse.RawDescriptionHelpFormatter,
             allow_abbrev=False,
         )
     )
-    parser.add_argument("--version", action=_VersionAction, out=out, help="Show version and exit.")
-    parser.add_argument(
-        "--no-color", dest="no_color", action="store_true", help="Disable ANSI color output."
-    )
+    parser.add_argument("--version", action=_VersionAction, help="Show version and exit.")
+    parser.add_argument("--no-color", dest="no_color", action="store_true", help="Disable ANSI color output.")
     subparsers = parser.add_subparsers(title="commands", metavar="COMMAND", required=True)
 
     p_build = _add_subcommand(
         subparsers,
         "build",
         help_text="Compile sources to target outputs.",
-        description=(
-            "Compile sources to target outputs (mutating unless --dry-run, --check, or --diff)."
-        ),
-        epilog=(
-            "Examples:\n  supagents build --project --diff\n  supagents build --project --strict"
-        ),
+        description=("Compile sources to target outputs (mutating unless --dry-run, --check, or --diff)."),
+        epilog=("Examples:\n  supagents build --project --diff\n  supagents build --project --strict"),
         handler=handlers["build"],
     )
     _add_shared_options(p_build)
@@ -197,9 +179,7 @@ def build_cli_parser(handlers: Mapping[str, Handler], *, out: OutFn) -> argparse
         action="store_true",
         help="Check missing, modified, and obsolete outputs without writing. Useful in CI.",
     )
-    p_build.add_argument(
-        "--diff", action="store_true", help="Show unified content diffs without writing."
-    )
+    p_build.add_argument("--diff", action="store_true", help="Show unified content diffs without writing.")
     p_build.add_argument(
         "--strict",
         action="store_true",
@@ -217,11 +197,7 @@ def build_cli_parser(handlers: Mapping[str, Handler], *, out: OutFn) -> argparse
         "check",
         help_text="Check missing, modified, and obsolete outputs without writing (read-only).",
         description="Check missing, modified, and obsolete outputs without writing (read-only).",
-        epilog=(
-            "Examples:\n"
-            "  supagents check --project --strict\n"
-            "  supagents check --project --strict --json"
-        ),
+        epilog=("Examples:\n  supagents check --project --strict\n  supagents check --project --strict --json"),
         handler=handlers["check"],
     )
     _add_shared_options(p_check)
@@ -254,17 +230,13 @@ def build_cli_parser(handlers: Mapping[str, Handler], *, out: OutFn) -> argparse
         action="store_true",
         help="Skip interactive confirmation when removing auto-detected global orphans.",
     )
-    p_clean.add_argument(
-        "--no-input", action="store_true", help="Never prompt for confirmation on stdin."
-    )
+    p_clean.add_argument("--no-input", action="store_true", help="Never prompt for confirmation on stdin.")
 
     p_init = _add_subcommand(
         subparsers,
         "init",
         help_text="Scaffold a new source file with target boilerplate.",
-        description=(
-            "Scaffold a new source file with target boilerplate (mutating unless --dry-run)."
-        ),
+        description=("Scaffold a new source file with target boilerplate (mutating unless --dry-run)."),
         epilog=(
             "Examples:\n"
             "  supagents init reviewer --project --dry-run\n"
@@ -278,9 +250,7 @@ def build_cli_parser(handlers: Mapping[str, Handler], *, out: OutFn) -> argparse
         help="Source name (lowercase letters, digits, '-' or '_'). '.md' optional.",
     )
     _add_shared_options(p_init)
-    p_init.add_argument(
-        "-f", "--force", action="store_true", help="Overwrite the file if it already exists."
-    )
+    p_init.add_argument("-f", "--force", action="store_true", help="Overwrite the file if it already exists.")
     p_init.add_argument(
         "-n",
         "--dry-run",

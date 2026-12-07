@@ -64,10 +64,6 @@ class RunContext:
     no_color: bool = False
 
 
-def _out(text: str = "", *, end: str = "\n") -> None:
-    sys.stdout.write(f"{text}{end}")
-
-
 def _common_options(args: argparse.Namespace) -> CommonOptions:
     raw_targets: list[str] | None = args.target
     return CommonOptions(
@@ -91,13 +87,7 @@ def _prepare(opts: CommonOptions) -> RunContext:
 
     try:
         cwd = Path.cwd()
-        scope: Scope = (
-            "global"
-            if opts.global_scope
-            else "project"
-            if opts.project_scope
-            else detect_scope(cwd)
-        )
+        scope: Scope = "global" if opts.global_scope else "project" if opts.project_scope else detect_scope(cwd)
     except (OSError, RuntimeError) as e:
         raise OperationalError(f"cannot determine working directory or scope: {e}") from e
     explicit_scope = opts.global_scope or opts.project_scope
@@ -119,8 +109,7 @@ def _prepare(opts: CommonOptions) -> RunContext:
         normalized = {t.upper() for t in opts.targets}
         if unknown := normalized - set(config.targets):
             raise UsageError(
-                f"unknown target(s): {', '.join(sorted(unknown))}. "
-                f"Known: {', '.join(sorted(config.targets))}."
+                f"unknown target(s): {', '.join(sorted(unknown))}. Known: {', '.join(sorted(config.targets))}."
             )
         targets = normalized
 
@@ -151,34 +140,23 @@ def _collect_diffs(summary: BuildSummary, *, no_color: bool) -> dict[str, str]:
     from supagents import core
 
     diffs: dict[str, str] = {}
-    changed = {
-        plan.output_path: plan.rendered
-        for plan in summary.plans
-        if plan.output_path in summary.written
-    }
+    changed = {plan.output_path: plan.rendered for plan in summary.plans if plan.output_path in summary.written}
     changed.update(dict.fromkeys(summary.orphans, ""))
     for path, content in changed.items():
         try:
             diffs[str(path)] = core.output_diff(path, content)
         except (OSError, UnicodeError) as e:
             summary.fatal_errors.append((path, str(e)))
-            write_err(
-                f"{style('ERROR', 'red', sys.stderr, no_color=no_color)} "
-                f"Could not preview {path}: {e}"
-            )
+            write_err(f"{style('ERROR', 'red', sys.stderr, no_color=no_color)} Could not preview {path}: {e}")
     return diffs
 
 
-def _run_build_or_check(
-    ctx: RunContext, *, dry_run: bool, check: bool, diff: bool, strict: bool, verbose: bool
-) -> int:
+def _run_build_or_check(ctx: RunContext, *, dry_run: bool, check: bool, diff: bool, strict: bool, verbose: bool) -> int:
     from supagents import core
 
     no_write = dry_run or check or diff
     summary = (
-        core.check(
-            ctx.scope, ctx.config, cwd=ctx.cwd, targets=ctx.targets, source_dir=ctx.source_dir
-        )
+        core.check(ctx.scope, ctx.config, cwd=ctx.cwd, targets=ctx.targets, source_dir=ctx.source_dir)
         if check
         else core.build(
             scope=ctx.scope,
@@ -194,7 +172,7 @@ def _run_build_or_check(
     print_source_issues(summary.sources, no_color=ctx.no_color)
     for path, msg in summary.fatal_errors:
         write_err(f"{style('ERROR', 'red', sys.stderr, no_color=ctx.no_color)} {path}: {msg}")
-    if summary.fatal_errors and not summary.written:
+    if summary.fatal_errors and (no_write or not summary.written):
         return 1
 
     diffs = (
@@ -228,9 +206,7 @@ def _run_build_or_check(
                 )
             )
         elif not ctx.quiet:
-            render_build_summary(
-                summary, diffs, no_write=no_write, verbose=verbose, no_color=ctx.no_color, out=_out
-            )
+            render_build_summary(summary, diffs, no_write=no_write, verbose=verbose, no_color=ctx.no_color)
     except BrokenPipeError:
         silence_broken_pipe()
     return 1 if failed else 0
@@ -266,7 +242,6 @@ def _handle_clean(args: argparse.Namespace) -> int:
         dry_run=bool(args.dry_run),
         yes=bool(args.yes),
         no_input=bool(args.no_input),
-        out=_out,
     )
 
 
@@ -276,20 +251,17 @@ def _handle_init(args: argparse.Namespace) -> int:
     name = str(args.name)
     stem = name.removesuffix(".md")
     if not sources.SOURCE_FILENAME_RE.match(f"{stem}.md"):
-        raise UsageError(
-            f"name {name!r} must match ^[a-z0-9][a-z0-9_-]*$ (lowercase letters, digits, '-_')."
-        )
+        raise UsageError(f"name {name!r} must match ^[a-z0-9][a-z0-9_-]*$ (lowercase letters, digits, '-_').")
     return run_init(
         _prepare(_common_options(args)),
         stem=stem,
         force=bool(args.force),
         dry_run=bool(args.dry_run),
-        out=_out,
     )
 
 
 def _handle_list(args: argparse.Namespace) -> int:
-    return run_list(_prepare(_common_options(args)), out=_out)
+    return run_list(_prepare(_common_options(args)))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -302,7 +274,6 @@ def build_parser() -> argparse.ArgumentParser:
             "init": _handle_init,
             "list": _handle_list,
         },
-        out=_out,
     )
 
 

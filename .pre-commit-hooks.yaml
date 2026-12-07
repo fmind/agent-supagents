@@ -2,7 +2,7 @@
 - id: supagents-build
   name: supagents build
   description: Maintain shared subagent instructions and generate native coding-tool configurations.
-  entry: supagents build
+  entry: supagents build --project --strict
   language: python
   pass_filenames: false
   files: ^\.agents/supagents/_?[a-z0-9][a-z0-9_-]*\.md$

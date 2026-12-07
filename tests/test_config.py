@@ -53,9 +53,7 @@ def test_default_targets_cover_all_nine_bundled_clis() -> None:
         ("KILO", Path("~/.config/kilo/agents"), Path(".kilo/agents")),
     ],
 )
-def test_new_default_targets_have_expected_paths(
-    target: str, global_path: Path, project_path: Path
-) -> None:
+def test_new_default_targets_have_expected_paths(target: str, global_path: Path, project_path: Path) -> None:
     cfg = DEFAULT_TARGETS[target]
     assert cfg.global_path == global_path
     assert cfg.project_path == project_path
@@ -76,10 +74,7 @@ def test_load_user_overrides_per_field(tmp_path: Path) -> None:
 def test_load_user_can_add_new_target(tmp_path: Path) -> None:
     cfg_file = tmp_path / "config.yaml"
     cfg_file.write_text(
-        "targets:\n"
-        "  mytool:\n"
-        "    global_path: ~/.mytool/agents\n"
-        "    project_path: .mytool/agents\n",
+        "targets:\n  mytool:\n    global_path: ~/.mytool/agents\n    project_path: .mytool/agents\n",
         encoding="utf-8",
     )
     config = Config.load(cfg_file)
@@ -154,6 +149,45 @@ def test_load_rejects_deeply_nested_yaml(tmp_path: Path) -> None:
         Config.load(cfg_file)
 
 
+def test_load_rejects_yaml_aliases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import ruamel.yaml.main as ruamel_main
+
+    # Simulate an environment where ruamel.yaml.clib is installed so pure=True is enforced.
+    monkeypatch.setattr(ruamel_main, "CParser", object())
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text(
+        "targets:\n  base: &base\n    global_path: ~/.base\n    project_path: .base\n  clone: *base\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="YAML aliases are not supported"):
+        Config.load(cfg_file)
+
+
+def test_target_config_defers_home_expansion_for_project_builds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run_cli
+) -> None:
+    real_expanduser = Path.expanduser
+
+    def broken_home(self: Path) -> Path:
+        if str(self).startswith("~"):
+            raise RuntimeError("Could not determine home directory.")
+        return real_expanduser(self)
+
+    monkeypatch.setattr(Path, "expanduser", broken_home)
+    target = TargetConfig(global_path=Path("~/.foo"), project_path=Path(".foo"))
+    assert target.global_path == Path("~/.foo")
+
+    cfg_file = tmp_path / "supagents.yaml"
+    cfg_file.write_text("targets:\n  CLAUDE:\n    project_path: .claude/agents\n", encoding="utf-8")
+    src_dir = tmp_path / ".agents" / "supagents"
+    src_dir.mkdir(parents=True)
+    (src_dir / "agent.md").write_text("---\nname: agent\nCLAUDE: {}\n---\nBody.\n", encoding="utf-8")
+
+    result = run_cli("build", "--project", "--config", str(cfg_file), cwd=tmp_path)
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / ".claude" / "agents" / "agent.md").is_file()
+
+
 def test_target_config_preserves_tilde_for_lazy_expansion() -> None:
     target = TargetConfig(
         global_path=Path("~/.foo"),
@@ -192,9 +226,7 @@ def test_target_config_rejects_unknown_field() -> None:
         "targets:\n  CLAUDE:\n    123: bad\n",
     ],
 )
-def test_load_rejects_empty_paths_unhashable_format_and_nonstring_fields(
-    tmp_path: Path, yaml_text: str
-) -> None:
+def test_load_rejects_empty_paths_unhashable_format_and_nonstring_fields(tmp_path: Path, yaml_text: str) -> None:
     cfg_file = tmp_path / "config.yaml"
     cfg_file.write_text(yaml_text, encoding="utf-8")
     with pytest.raises(ConfigError, match="invalid config"):

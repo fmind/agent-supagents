@@ -1,22 +1,25 @@
 """Orchestrate subagent build, drift check, and orphan cleanup plans."""
 
-import stat
+import errno
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from supagents.config import Config, Scope, TargetConfig, output_dir, source_root
+from supagents.config import Config, Scope, TargetConfig, output_dir
 from supagents.render import (
     MARKER_PREFIX,
     MARKER_SUFFIX,
+    NonRegularFileError,
     atomic_write,
+    escapes_scope,
     has_marker,
     marker_line,
     output_diff,
+    read_regular_utf8,
     render,
     resolve_output_path,
+    scope_root_dir,
 )
-from supagents.render import current_umask as _current_umask
 from supagents.sources import (
     ParseError,
     Source,
@@ -31,7 +34,6 @@ __all__ = [
     "BuildSummary",
     "CleanPlan",
     "Plan",
-    "_current_umask",
     "atomic_write",
     "build",
     "check",
@@ -43,6 +45,15 @@ __all__ = [
     "render",
     "resolve_output_path",
 ]
+
+
+class _OrphanScanError(Exception):
+    """Internal error carrying the failing path during orphan scanning."""
+
+    def __init__(self, path: Path, message: str) -> None:
+        super().__init__(message)
+        self.path = path
+        self.message = message
 
 
 @dataclass(slots=True)
@@ -90,13 +101,17 @@ class CleanPlan:
         return bool(self.fatal_errors) or any(s.errors or s.warnings for s in self.sources)
 
 
-def _effective_source_dir(scope: Scope, cwd: Path, source_dir: Path | None) -> Path:
-    return source_dir if source_dir is not None else source_root(scope, cwd)
-
-
 def _append_unique(items: list[str], message: str) -> None:
     if message not in items:
         items.append(message)
+
+
+def _check_output_scope(out_path: Path, scope_dir: Path, tname: str, output_directive: str | None) -> str | None:
+    if not escapes_scope(out_path, scope_dir, enforce_always=output_directive is not None):
+        return None
+    if output_directive is not None:
+        return f"target {tname!r} OUTPUT {output_directive!r} resolves outside {scope_dir} ({out_path})"
+    return f"target {tname!r} output path resolves outside {scope_dir} ({out_path})"
 
 
 def plan_source(
@@ -108,32 +123,24 @@ def plan_source(
 ) -> list[Plan]:
     """Compute every ``Plan`` (source x target) that would be emitted."""
     plans: list[Plan] = []
-    scope_root = cwd if scope == "project" else Path.home()
-    scope_root_resolved = scope_root.resolve()
     for tname, block in source.targets.items():
         if targets is not None and tname not in targets:
             continue
         target = config.targets[tname]
         try:
+            scope_dir = scope_root_dir(scope, cwd)
             out_path = resolve_output_path(source, target, scope, cwd, block.output)
-            resolved = out_path.resolve()
+            scope_error = _check_output_scope(out_path, scope_dir, tname, block.output)
         except (OSError, ValueError, RuntimeError) as e:
             _append_unique(source.errors, f"{tname}: invalid output path: {e}")
             continue
-        if block.output is not None:
-            try:
-                resolved.relative_to(scope_root_resolved)
-            except ValueError:
-                _append_unique(
-                    source.warnings,
-                    f"target {tname!r} OUTPUT {block.output!r} resolves outside "
-                    f"{scope_root} ({out_path}); verify this is intentional",
-                )
+        if scope_error is not None:
+            _append_unique(source.errors, scope_error)
+            continue
         fm = compute_frontmatter(source.shared_frontmatter, block.frontmatter)
         body = compute_body(source.body, block.append_body)
         if tname == "CODEX" and any(
-            not isinstance(fm.get(key), str) or not fm[key].strip()
-            for key in ("name", "description")
+            not isinstance(fm.get(key), str) or not fm[key].strip() for key in ("name", "description")
         ):
             _append_unique(source.errors, "CODEX requires non-empty name and description strings")
             continue
@@ -156,21 +163,17 @@ def plan_source(
 
 def _inspect_existing_output(path: Path, existing: dict[Path, str]) -> str | None:
     try:
-        is_symlink = path.is_symlink()
-        exists = path.exists() if not is_symlink else False
-        is_file = path.is_file() if exists else False
-    except OSError as e:
-        return f"cannot inspect existing output: {e}"
-    if is_symlink:
-        return "refusing to replace a symlink"
-    if exists and not is_file:
-        return "existing output is not a regular file"
-    if not exists:
+        content = read_regular_utf8(path, follow_symlinks=False)
+    except FileNotFoundError:
         return None
-    try:
-        content = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeError):
+    except NonRegularFileError:
+        return "existing output is not a regular file"
+    except UnicodeError:
         return "existing output is not a readable UTF-8 file"
+    except OSError as e:
+        if e.errno == errno.ELOOP:
+            return "refusing to replace a symlink"
+        return f"cannot inspect existing output: {e}"
     if not has_marker(content):
         return "refusing to overwrite a file not generated by supagents"
     existing[path] = content
@@ -204,10 +207,11 @@ def _build_with_partials(
     targets: AbstractSet[str] | None,
     source_dir: Path | None,
     strict: bool,
+    require_exists: bool = False,
 ) -> tuple[BuildSummary, list[Path]]:
     summary = BuildSummary()
     summary.sources, partial_paths, summary.fatal_errors = collect_sources(
-        scope, config, cwd, source_dir
+        scope, config, cwd, source_dir, require_exists=require_exists
     )
 
     for src in summary.sources:
@@ -269,40 +273,46 @@ def _collect_expected_outputs(
     for src in sources:
         for name, block in src.targets.items():
             try:
-                expected.add(
-                    resolve_output_path(
-                        src, config.targets[name], scope, cwd, block.output
-                    ).resolve()
-                )
+                expected.add(resolve_output_path(src, config.targets[name], scope, cwd, block.output).resolve())
             except (OSError, ValueError, RuntimeError) as e:
-                raise ParseError(f"{src.path}: {name}: invalid output path: {e}") from e
+                raise _OrphanScanError(src.path, f"{name}: invalid output path: {e}") from e
     expected.update(src.path.resolve() for src in sources)
     expected.update(p.resolve() for p in partial_paths)
     return expected
 
 
 def _scan_target_dir(
-    out_dir: Path, target: TargetConfig, expected: set[Path], orphans: dict[Path, Path]
+    out_dir: Path,
+    target: TargetConfig,
+    scope_dir: Path,
+    expected: set[Path],
+    orphans: dict[Path, Path],
 ) -> None:
     try:
+        if escapes_scope(out_dir, scope_dir, enforce_always=False):
+            raise _OrphanScanError(out_dir, f"output directory resolves outside {scope_dir}")
         candidates = sorted(out_dir.iterdir())
-    except FileNotFoundError:
+        out_dir_resolved = out_dir.resolve()
+    except FileNotFoundError as e:
         if out_dir.is_symlink():
-            raise
+            raise _OrphanScanError(out_dir, str(e)) from e
         return
-    out_dir_resolved = out_dir.resolve()
+    except (OSError, RuntimeError) as e:
+        raise _OrphanScanError(out_dir, str(e)) from e
     for candidate in candidates:
-        if not candidate.name.endswith(target.filename_suffix) or candidate.is_symlink():
+        if not candidate.name.endswith(target.filename_suffix):
             continue
         resolved_candidate = out_dir_resolved / candidate.name
         if resolved_candidate in expected or resolved_candidate in orphans:
             continue
-        if not stat.S_ISREG(candidate.stat().st_mode):
-            continue
         try:
-            content = candidate.read_text(encoding="utf-8")
-        except UnicodeError:
+            content = read_regular_utf8(candidate, follow_symlinks=False)
+        except (NonRegularFileError, FileNotFoundError, UnicodeError):
             continue
+        except OSError as e:
+            if e.errno == errno.ELOOP:
+                continue
+            raise _OrphanScanError(candidate, str(e)) from e
         if has_marker(content):
             orphans[resolved_candidate] = candidate
 
@@ -316,11 +326,20 @@ def _scan_orphans(
     targets: AbstractSet[str] | None,
 ) -> list[Path]:
     expected = _collect_expected_outputs(sources, partial_paths, scope, config, cwd)
+    try:
+        scope_dir = scope_root_dir(scope, cwd)
+    except (OSError, RuntimeError) as e:
+        raise _OrphanScanError(cwd, str(e)) from e
     orphans: dict[Path, Path] = {}
     for tname, target in config.targets.items():
         if targets is not None and tname not in targets:
             continue
-        _scan_target_dir(output_dir(target, scope, cwd), target, expected, orphans)
+        raw_dir = target.project_path if scope == "project" else target.global_path
+        try:
+            out_dir = output_dir(target, scope, cwd)
+        except (OSError, RuntimeError) as e:
+            raise _OrphanScanError(raw_dir, str(e)) from e
+        _scan_target_dir(out_dir, target, scope_dir, expected, orphans)
     return sorted(orphans.values())
 
 
@@ -334,25 +353,24 @@ def check(
     """Check expected outputs and configured directories for drift without writes."""
     resolved_config = config or Config.load()
     resolved_cwd = cwd or Path.cwd()
-    effective_source_dir = _effective_source_dir(scope, resolved_cwd, source_dir)
     summary, partial_paths = _build_with_partials(
         scope,
         resolved_config,
         resolved_cwd,
         dry_run=True,
         targets=targets,
-        source_dir=effective_source_dir,
+        source_dir=source_dir,
         strict=False,
+        require_exists=True,
     )
     if summary.fatal_errors or summary.error_count or summary.warning_count:
         summary.orphan_scan_skipped = True
         return summary
     try:
-        summary.orphans = _scan_orphans(
-            summary.sources, partial_paths, scope, resolved_config, resolved_cwd, targets
-        )
-    except (ParseError, OSError, ValueError, RuntimeError) as e:
-        summary.fatal_errors.append((effective_source_dir, str(e)))
+        summary.orphans = _scan_orphans(summary.sources, partial_paths, scope, resolved_config, resolved_cwd, targets)
+    except _OrphanScanError as e:
+        summary.orphan_scan_skipped = True
+        summary.fatal_errors.append((e.path, e.message))
     return summary
 
 
@@ -366,9 +384,8 @@ def plan_clean(
     """Collect orphaned outputs along with any source/partial diagnostics blocking cleanup."""
     resolved_config = config or Config.load()
     resolved_cwd = cwd or Path.cwd()
-    effective_source_dir = _effective_source_dir(scope, resolved_cwd, source_dir)
     sources, partial_paths, fatal_errors = collect_sources(
-        scope, resolved_config, resolved_cwd, effective_source_dir
+        scope, resolved_config, resolved_cwd, source_dir, require_exists=True
     )
     if fatal_errors:
         return CleanPlan(sources=sources, fatal_errors=fatal_errors)
@@ -377,9 +394,7 @@ def plan_clean(
     if any(src.errors or src.warnings for src in sources):
         return CleanPlan(sources=sources)
     try:
-        orphans = _scan_orphans(
-            sources, partial_paths, scope, resolved_config, resolved_cwd, targets
-        )
-    except (ParseError, OSError, ValueError, RuntimeError) as e:
-        return CleanPlan(sources=sources, fatal_errors=[(effective_source_dir, str(e))])
+        orphans = _scan_orphans(sources, partial_paths, scope, resolved_config, resolved_cwd, targets)
+    except _OrphanScanError as e:
+        return CleanPlan(sources=sources, fatal_errors=[(e.path, e.message)])
     return CleanPlan(orphans=orphans, sources=sources)

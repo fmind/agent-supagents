@@ -11,16 +11,17 @@ defaults:
 concurrency:
   group: cd-${{ github.ref }}
   cancel-in-progress: false
+env:
+  UV_LOCKED: "1"
 jobs:
   ci:
     name: Qualify tagged revision
     # A tag-triggered workflow already pins the caller's exact tag commit.
-    # jactionlint ignore=self-repository
-    uses: ./.github/workflows/ci.yml
+    uses: $/.github/workflows/ci.yml
     permissions:
       contents: read
   build:
-    name: Build distributions
+    name: Build distributions and docs
     needs: ci
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -34,6 +35,7 @@ jobs:
       - name: Set up mise tools
         uses: fmind/.github/actions/setup-mise@14333076f41b81cbd784d076f68983ed24c1f884 # v1.1.0
         with:
+          version: 2026.12.3
           tools: python uv
           cache: false
       - name: Verify release manifests and changelog
@@ -42,6 +44,8 @@ jobs:
         run: uv run --locked python scripts/verify_release.py "$RELEASE_TAG"
       - name: Build and smoke-test package
         run: mise run build:package
+      - name: Build documentation site
+        run: mise run build:docs
       - name: Record distribution hashes
         run: sha256sum dist/*.whl dist/*.tar.gz > python-package.sha256
       - name: Upload distributions
@@ -54,6 +58,10 @@ jobs:
             python-package.sha256
           if-no-files-found: error
           retention-days: 1
+      - name: Upload documentation artifact
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
   attest:
     name: Attest distributions
     needs: build
@@ -136,3 +144,36 @@ jobs:
           gh release download "$RELEASE_TAG" --dir "$RUNNER_TEMP/release-assets"
           diff --recursive dist "$RUNNER_TEMP/release-assets"
           gh release edit "$RELEASE_TAG" --draft=false --verify-tag
+  publish-github-pages:
+    name: Publish GitHub Pages
+    needs: release
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      contents: read
+      pages: write # Publish verified docs artifact to GitHub Pages.
+      id-token: write # Authenticate GitHub Pages deployment via OIDC.
+    steps:
+      - name: Check latest release tag
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest="$(
+            gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref' \
+              | sed 's|^refs/tags/||' \
+              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+              | LC_ALL=C sort -V \
+              | tail -n 1
+          )"
+          echo "tag=$latest" >> "$GITHUB_OUTPUT"
+      - name: Deploy documentation
+        id: deployment
+        if: ${{ steps.latest.outputs.tag == github.ref_name }}
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

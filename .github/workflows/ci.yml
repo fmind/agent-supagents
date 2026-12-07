@@ -6,8 +6,7 @@ on:
   pull_request:
   workflow_call: # CD runs these jobs on the tagged commit before publishing.
   workflow_dispatch:
-permissions:
-  contents: read
+permissions: {}
 defaults:
   run:
     shell: bash
@@ -15,11 +14,15 @@ concurrency:
   # Keep a literal prefix so workflow_call from CD does not share or cancel CD's group.
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+env:
+  UV_LOCKED: "1"
 jobs:
   qualify:
     name: Qualify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -32,6 +35,7 @@ jobs:
       - name: Set up mise tools
         uses: fmind/.github/actions/setup-mise@14333076f41b81cbd784d076f68983ed24c1f884 # v1.1.0
         with:
+          version: 2026.12.3
           cache: ${{ !startsWith(github.ref, 'refs/tags/') }}
       - name: Run canonical gate
         run: mise run all

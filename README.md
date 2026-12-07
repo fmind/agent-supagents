@@ -60,7 +60,7 @@ Only declared target blocks produce outputs. Supagents preserves the Markdown bo
 | `list`                                     | Show source-to-output mappings (plain table or `--json`)               |
 | `clean --dry-run`                          | Preview obsolete generated files before `clean` removes them           |
 
-Every command supports `-h`/`--help`, `--project` / `--global`, repeatable `-t`/`--target`, `-c`/`--config`, `--source-dir`, `-q`/`--quiet`, and `--json`. `init` without `--target` includes all bundled targets. `build --check` remains an alias for `check`.
+Every command supports `-h`/`--help`, `--project` / `--global`, repeatable `-t`/`--target`, `-c`/`--config`, `--source-dir`, `-q`/`--quiet`, and `--json`. `init` without `--target` includes all configured targets (all nine bundled targets by default). `build --check` remains an alias for `check`.
 
 By default, a local `.agents/supagents/` selects project scope; otherwise the CLI uses `~/.agents/supagents/`. Builds refuse to overwrite handwritten files, symlinks, sources, or colliding outputs. `clean` refuses invalid or ambiguous sources and requires `--global`, `--yes`, or interactive confirmation before deleting auto-detected global files.
 

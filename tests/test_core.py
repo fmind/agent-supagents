@@ -1,7 +1,6 @@
 """Tests for core.py and sources.py — parsing, rendering, building, and cleanup."""
 
 import os
-import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -9,7 +8,7 @@ import pytest
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
 
-from supagents import core, sources
+from supagents import core, render, sources
 from supagents.config import DEFAULT_TARGETS, Config
 from supagents.sources import ParseError, parse_source, split_frontmatter
 from tests.conftest import MakeSource
@@ -30,9 +29,7 @@ def _write_md(path: Path, frontmatter: str, body: str = "body") -> Path:
     ("text", "expected_fm", "expected_body"),
     [
         pytest.param("---\nname: x\n---\nbody\n", "name: x", "body", id="basic"),
-        pytest.param(
-            "---\nname: x\n---\n\nbody text\n", "name: x", "body text", id="blank_line_after_close"
-        ),
+        pytest.param("---\nname: x\n---\n\nbody text\n", "name: x", "body text", id="blank_line_after_close"),
         pytest.param("---\n---\nbody\n", "", "body", id="empty_frontmatter"),
         pytest.param("---\r\nname: x\r\n---\r\nbody\r\n", "name: x", "body", id="crlf"),
         pytest.param(
@@ -109,11 +106,21 @@ def test_parse_source_bad_filename_raises(tmp_path: Path) -> None:
         parse_source(p, tmp_path)
 
 
-def test_parse_source_output_directive_must_be_string(tmp_path: Path) -> None:
-    p = _write_md(tmp_path / "agent.md", "name: agent\nCLAUDE:\n  OUTPUT: [not, a, string]")
+@pytest.mark.parametrize("bad_output", ["[not, a, string]", '""', '"   "', '"bad\\0.md"'])
+def test_parse_source_output_directive_rejects_invalid_values(tmp_path: Path, bad_output: str) -> None:
+    p = _write_md(tmp_path / "agent.md", f"name: agent\nCLAUDE:\n  OUTPUT: {bad_output}")
     src = parse_source(p, tmp_path)
     assert "CLAUDE" not in src.targets
     assert any("OUTPUT" in e for e in src.errors)
+
+
+def test_parse_source_rejects_yaml_aliases(tmp_path: Path) -> None:
+    p = _write_md(
+        tmp_path / "bomb.md",
+        "name: bomb\ndescription: test\nCODEX:\n  a: &a [1, 1, 1, 1, 1]\n  b: [*a, *a, *a, *a, *a]",
+    )
+    with pytest.raises(ParseError, match="YAML aliases are not supported"):
+        parse_source(p, tmp_path)
 
 
 def test_parse_source_unknown_directive_warns(tmp_path: Path) -> None:
@@ -239,7 +246,7 @@ def test_has_marker_crlf() -> None:
 
 
 def test_parse_yaml_directive_does_not_leak_into_render(tmp_path: Path) -> None:
-    fm = sources._parse_frontmatter("%YAML 1.2\n---\nname: x\n")
+    fm = sources.parse_frontmatter("%YAML 1.2\n---\nname: x\n")
     assert fm["name"] == "x"
     broken = _write_md(tmp_path / "broken.md", "%YAML 1.2")
     with pytest.raises(ParseError):
@@ -299,8 +306,8 @@ def test_compute_body(body: str, append: str | None, expected: str) -> None:
 def test_atomic_write_unchanged_returns_false(tmp_path: Path) -> None:
     p = tmp_path / "out.md"
     assert core.atomic_write(p, "hello\n") is True
+    os.utime(p, (1_000_000_000, 1_000_000_000))
     mtime_before = p.stat().st_mtime_ns
-    time.sleep(0.01)
     assert core.atomic_write(p, "hello\n") is False
     assert p.stat().st_mtime_ns == mtime_before
 
@@ -312,9 +319,7 @@ def test_atomic_write_changed_returns_true(tmp_path: Path) -> None:
     assert p.read_text(encoding="utf-8") == "world\n"
 
 
-def test_atomic_write_cleans_up_temp_on_keyboard_interrupt(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_atomic_write_cleans_up_temp_on_keyboard_interrupt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     target = tmp_path / "agent.md"
     monkeypatch.setattr(os, "fsync", lambda _fd: (_ for _ in ()).throw(KeyboardInterrupt()))
     with pytest.raises(KeyboardInterrupt):
@@ -323,19 +328,17 @@ def test_atomic_write_cleans_up_temp_on_keyboard_interrupt(
 
 
 def test_atomic_write_applies_current_umask_without_mutating_it(tmp_path: Path) -> None:
-    expected_umask = core._current_umask()
+    expected_umask = render.current_umask()
     target = tmp_path / "agent.md"
     core.atomic_write(target, "hello\n")
     assert (target.stat().st_mode & 0o777) == (0o666 & ~expected_umask)
-    assert core._current_umask() == expected_umask
+    assert render.current_umask() == expected_umask
 
 
 # ---------- build, check & orphans ----------
 
 
-def test_build_canonical_code_investigator_three_targets(
-    ci_workspace: Path, ci_outputs: list[Path]
-) -> None:
+def test_build_canonical_code_investigator_three_targets(ci_workspace: Path, ci_outputs: list[Path]) -> None:
     summary = core.build(scope="project", cwd=ci_workspace)
     assert not summary.fatal_errors
     assert len(summary.plans) == 3
@@ -347,9 +350,7 @@ def test_build_canonical_code_investigator_three_targets(
 
 def test_build_outputs_have_yaml_frontmatter(ci_workspace: Path) -> None:
     core.build(scope="project", cwd=ci_workspace)
-    text = (ci_workspace / ".claude" / "agents" / "code_investigator.md").read_text(
-        encoding="utf-8"
-    )
+    text = (ci_workspace / ".claude" / "agents" / "code_investigator.md").read_text(encoding="utf-8")
     assert text.startswith("---\n")
     parts = text.split("---\n", 2)
     assert len(parts) >= 3
@@ -368,12 +369,11 @@ def test_build_copilot_uses_agent_md_suffix(ci_workspace: Path) -> None:
     assert "## Copilot-specific" in copilot.read_text(encoding="utf-8")
 
 
-def test_build_idempotent_zero_writes_second_run(
-    ci_workspace: Path, ci_outputs: list[Path]
-) -> None:
+def test_build_idempotent_zero_writes_second_run(ci_workspace: Path, ci_outputs: list[Path]) -> None:
     core.build(scope="project", cwd=ci_workspace)
+    for p in ci_outputs:
+        os.utime(p, (1_000_000_000, 1_000_000_000))
     mtimes = {p: p.stat().st_mtime_ns for p in ci_outputs}
-    time.sleep(0.01)
     summary2 = core.build(scope="project", cwd=ci_workspace)
     assert summary2.written == []
     assert len(summary2.skipped_unchanged) == 3
@@ -396,9 +396,7 @@ def test_build_dry_run_reports_unchanged_after_real_build(ci_workspace: Path) ->
     assert len(summary.skipped_unchanged) == 3
 
 
-def test_build_unknown_target_does_not_block_known(
-    tmp_path: Path, make_source: MakeSource, fixtures_dir: Path
-) -> None:
+def test_build_unknown_target_does_not_block_known(tmp_path: Path, make_source: MakeSource, fixtures_dir: Path) -> None:
     make_source("mystery.md", (fixtures_dir / "unknown_target.md").read_text(encoding="utf-8"))
     summary = core.build(scope="project", cwd=tmp_path)
     assert (tmp_path / ".claude" / "agents" / "mystery.md").exists()
@@ -406,9 +404,7 @@ def test_build_unknown_target_does_not_block_known(
     assert any("FOO" in w for w in warnings)
 
 
-def test_build_summary_counts_all_errors_on_one_source(
-    tmp_path: Path, make_source: MakeSource
-) -> None:
+def test_build_summary_counts_all_errors_on_one_source(tmp_path: Path, make_source: MakeSource) -> None:
     make_source(
         "agent.md",
         "---\nCLAUDE:\n  OUTPUT: []\nGROK:\n  OUTPUT: []\n---\nBody.\n",
@@ -438,8 +434,7 @@ def test_build_output_directive_overrides_path(tmp_path: Path, make_source: Make
     custom = tmp_path / "custom.md"
     make_source(
         "agent.md",
-        f"---\nname: agent\ndescription: x\n"
-        f"CLAUDE:\n  model: sonnet\n  OUTPUT: {custom}\n---\nbody\n",
+        f"---\nname: agent\ndescription: x\nCLAUDE:\n  model: sonnet\n  OUTPUT: {custom}\n---\nbody\n",
     )
     summary = core.build(scope="project", cwd=tmp_path)
     assert summary.plans[0].output_path == custom
@@ -447,9 +442,7 @@ def test_build_output_directive_overrides_path(tmp_path: Path, make_source: Make
     assert not (tmp_path / ".claude" / "agents" / "agent.md").exists()
 
 
-def test_build_output_directive_relative_to_source_dir(
-    tmp_path: Path, make_source: MakeSource
-) -> None:
+def test_build_output_directive_relative_to_source_dir(tmp_path: Path, make_source: MakeSource) -> None:
     make_source(
         "agent.md",
         "---\nname: agent\nCLAUDE:\n  model: sonnet\n  OUTPUT: ../custom.md\n---\nbody\n",
@@ -459,17 +452,17 @@ def test_build_output_directive_relative_to_source_dir(
 
 
 @pytest.mark.parametrize(
-    ("relative_to_parent", "should_warn"),
+    ("relative_to_parent", "should_fail"),
     [
-        pytest.param(True, True, id="outside_scope_warns"),
-        pytest.param(False, False, id="inside_scope_no_warn"),
+        pytest.param(True, True, id="outside_scope_errors"),
+        pytest.param(False, False, id="inside_scope_allowed"),
     ],
 )
 def test_build_output_directive_scope_check(
     tmp_path: Path,
     make_source: MakeSource,
     relative_to_parent: bool,
-    should_warn: bool,
+    should_fail: bool,
 ) -> None:
     base = tmp_path.parent if relative_to_parent else tmp_path
     target_path = base / "supagents-scope-test.md"
@@ -477,9 +470,10 @@ def test_build_output_directive_scope_check(
         "agent.md",
         f"---\nname: agent\nCLAUDE:\n  model: sonnet\n  OUTPUT: {target_path}\n---\nbody\n",
     )
-    summary = core.build(scope="project", cwd=tmp_path, dry_run=True)
-    warnings = [w for src in summary.sources for w in src.warnings]
-    assert any("resolves outside" in w for w in warnings) is should_warn
+    summary = core.build(scope="project", cwd=tmp_path)
+    errors = [e for src in summary.sources for e in src.errors]
+    assert any("resolves outside" in e for e in errors) is should_fail
+    assert target_path.exists() is (not should_fail)
 
 
 def test_build_target_filter_emits_only_selected(ci_workspace: Path) -> None:
@@ -490,9 +484,7 @@ def test_build_target_filter_emits_only_selected(ci_workspace: Path) -> None:
     assert not (ci_workspace / ".github" / "agents" / "code_investigator.agent.md").exists()
 
 
-def test_build_rejects_fifo_output_without_blocking(
-    tmp_path: Path, make_source: MakeSource
-) -> None:
+def test_build_rejects_fifo_output_without_blocking(tmp_path: Path, make_source: MakeSource) -> None:
     if not hasattr(os, "mkfifo"):
         pytest.skip("FIFO not supported on this platform")
     out = tmp_path / ".claude" / "agents" / "agent.md"
@@ -504,9 +496,7 @@ def test_build_rejects_fifo_output_without_blocking(
     assert not summary.written
 
 
-def test_find_orphans_deduplicates_symlinked_target_directories(
-    tmp_path: Path, make_source: MakeSource
-) -> None:
+def test_find_orphans_deduplicates_symlinked_target_directories(tmp_path: Path, make_source: MakeSource) -> None:
     real_dir = tmp_path / "shared_agents"
     real_dir.mkdir()
     alias_dir = tmp_path / "alias_agents"
@@ -578,9 +568,7 @@ def test_render_ends_with_single_newline(ci_workspace: Path, ci_outputs: list[Pa
 
 def test_directives_stripped_from_output(ci_workspace: Path) -> None:
     core.build(scope="project", cwd=ci_workspace)
-    copilot = (ci_workspace / ".github" / "agents" / "code_investigator.agent.md").read_text(
-        encoding="utf-8"
-    )
+    copilot = (ci_workspace / ".github" / "agents" / "code_investigator.agent.md").read_text(encoding="utf-8")
     assert "APPEND_BODY" not in copilot
     assert "OUTPUT" not in copilot.split("---\n", 2)[1]
 
@@ -616,3 +604,23 @@ def test_build_opencode_subagent_output(tmp_path: Path, make_source: MakeSource)
     assert "edit: deny" in content
     assert "bash: deny" in content
     assert "You are in code review mode." in content
+
+
+def test_check_and_clean_handle_unexpandable_target_path_cleanly(tmp_path: Path, make_source: MakeSource) -> None:
+    make_source("agent.md", "---\nname: agent\n---\nBody.\n")
+    cfg = Config(
+        targets={
+            **DEFAULT_TARGETS,
+            "CLAUDE": replace(
+                DEFAULT_TARGETS["CLAUDE"],
+                project_path=Path("~supagents-user-that-does-not-exist/agents"),
+            ),
+        }
+    )
+    checked = core.check("project", config=cfg, cwd=tmp_path)
+    assert checked.orphan_scan_skipped is True
+    assert checked.fatal_errors
+
+    cleaned = core.plan_clean("project", config=cfg, cwd=tmp_path)
+    assert cleaned.has_blockers
+    assert cleaned.fatal_errors

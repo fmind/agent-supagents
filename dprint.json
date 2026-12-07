@@ -1,28 +1,11 @@
 {
   "$schema": "https://dprint.dev/schemas/v0.json",
+  // Docs: https://dprint.dev/config/
   "lineWidth": 120,
   "excludes": [
-    "uv.lock",
     "mise.lock",
-    "**/.cache",
-    "**/.git",
-    "**/.venv",
-    "**/.pytest_cache",
-    "**/.ruff_cache",
-    "**/.ty_cache",
-    "**/dist",
-    "**/htmlcov",
-    "**/site",
-    ".agents/agents/**",
-    ".agents/supagents/**",
-    ".claude/**",
-    ".codex/**",
-    ".cursor/**",
-    ".gemini/**",
-    ".github/agents/**",
-    ".grok/**",
-    ".kilo/**",
-    ".opencode/**",
+    "uv.lock",
+    "**/site/**",
     "tests/fixtures/**"
   ],
   "markdown": {
@@ -30,8 +13,8 @@
   },
   "plugins": [
     "npm:dprint-plugin-yaml@0.6.0@aee3873f443c9f749521ea171cd38ed381491123aa4530684dd0d6e3deb6727b",
-    "npm:@dprint/json@0.26.0@c33cd9b19d84c713e1863664fc2111cca30a22ecb69df6a5ee364539b39d6ef2",
-    "npm:@dprint/markdown@0.29.0@d67ef8fb344b3e50ccc12c246f577303cad49eb0f7a7210731d59684504d72db",
-    "npm:@dprint/toml@0.10.0@b263aee1b268a05bfa84a0ddad2a4a7df403431fbe2df61a42deef1305645f1a"
+    "npm:@dprint/json@0.28.2@7c9d82f80acbd92d5c493f1a897c7b40c8529e0a7d04a81b071d14898cef8acb",
+    "npm:@dprint/markdown@0.30.2@80fdd415f12b875056fa40a3fff0adf13a219df8c94df85d64911ee8541ac5d4",
+    "npm:@dprint/toml@0.11.2@87a6288cd22008eb75424ee544c9ee0f50f0528c4f4150bb3438d163ae6953d4"
   ]
 }

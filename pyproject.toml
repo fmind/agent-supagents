@@ -53,18 +53,19 @@ Security = "https://github.com/fmind/agent-supagents/security/policy"
 [dependency-groups]
 dev = [
   "deptry>=0.25.1",
-  "pytest>=9.2",
-  "pytest-cov>=7.1",
+  "pytest-cov>=7.1.0",
+  "pytest-randomly>=5.1.0",
   "pytest-socket>=0.8.1",
   "pytest-timeout>=2.4.0",
+  "pytest>=9.2.0",
   "ruff>=0.17.6",
-  "ty>=0.0.107,<0.1",
+  "ty>=1.1.0",
   "validate-pyproject>=0.27",
   "zensical>=0.1.3,<0.2",
 ]
 
 [build-system]
-requires = ["uv_build>=0.13.9,<0.14"]
+requires = ["uv_build>=0.13.10,<0.14"]
 build-backend = "uv_build"
 
 [tool.deptry]
@@ -95,17 +96,21 @@ timeout = "60"
 [tool.ty.src]
 include = ["src/supagents", "tests", "scripts"]
 
+[tool.ty.analysis]
+allowed-unresolved-imports = ["ruamel.**"]
+return-type-inference = "always"
+
 [tool.ty.rules]
 blanket-ignore-comment = "error"
+disjoint-cast = "error"
+dynamic-function-decorator-return = "error"
+missing-type-argument = "error"
 unused-ignore-comment = "error"
 unused-type-ignore-comment = "error"
 
-[tool.ty.analysis]
-allowed-unresolved-imports = ["ruamel.**"]
-
 [tool.ruff]
-line-length = 100
-extend-exclude = ["*.md"]
+line-length = 120
+extend-exclude = ["*.md"] # dprint owns Markdown, including its Python blocks
 
 [tool.ruff.format]
 docstring-code-format = true
@@ -113,49 +118,65 @@ line-ending = "lf"
 
 [tool.ruff.lint]
 select = [
-  "A", # flake8-builtins
-  "ANN", # flake8-annotations
-  "ARG", # flake8-unused-arguments
-  "B", # flake8-bugbear
-  "BLE", # flake8-blind-except
-  "C4", # flake8-comprehensions
-  "C90", # mccabe complexity
-  "DTZ", # flake8-datetimez
-  "E", # pycodestyle errors
-  "ERA", # eradicate
-  "F", # Pyflakes
-  "FLY", # flynt (f-string migration)
-  "FURB", # refurb
-  "I", # isort
-  "ISC", # flake8-implicit-str-concat
-  "LOG", # flake8-logging
-  "N", # pep8-naming
-  "PERF", # perflint
-  "PGH", # pygrep-hooks
-  "PIE", # flake8-pie
-  "PLE", # pylint errors
-  "PLR0912", # too-many-branches
-  "PLR0915", # too-many-statements
-  "PLW", # pylint warnings
-  "PT", # flake8-pytest-style
-  "PTH", # flake8-use-pathlib
-  "Q", # flake8-quotes
-  "RET", # flake8-return
-  "RSE", # flake8-raise
-  "RUF", # Ruff-specific
-  "S", # flake8-bandit
-  "SIM", # flake8-simplify
-  "SLF", # flake8-self
-  "T10", # flake8-debugger
-  "T20", # flake8-print
-  "TID", # flake8-tidy-imports
-  "TRY", # tryceratops
-  "UP", # pyupgrade
-  "W", # pycodestyle warnings
-  "YTT", # flake8-2020
+  "A",
+  "ANN",
+  "ARG",
+  "B",
+  "BLE",
+  "C4",
+  "C90",
+  "COM818", # accidental trailing comma creating a 1-tuple (formatter-safe subset of COM)
+  "DTZ",
+  "E",
+  "ERA",
+  "F",
+  "FURB",
+  "G",
+  "I",
+  "ICN",
+  "ISC",
+  "LOG",
+  "N",
+  "PERF",
+  "PGH",
+  "PIE",
+  "PLC",
+  "PLE",
+  "PLR",
+  "PLW",
+  "PT",
+  "PTH",
+  "PYI",
+  "RET",
+  "RSE",
+  "RUF",
+  "S",
+  "SIM",
+  "SLF",
+  "SLOT",
+  "T10",
+  "T20",
+  "TID",
+  "TRY002", # avoid raising vanilla Exception
+  "TRY201", # bare raise inside except
+  "TRY203", # remove useless try/except that only re-raises
+  "TRY400", # prefer logger.exception inside except
+  "TRY401", # avoid repeating the exception object in logger.exception
+  "UP",
+  "W",
+  "YTT",
 ]
 ignore = [
-  "TRY003", # long messages outside exception classes
+  "ANN401", # allow explicit Any at dynamic and wire boundaries
+  "E501", # line length allowed for long URLs, strings, and templates
+  "PLC0415", # allow lazy local imports inside CLI commands and helpers
+  "PLR0911", # allow flat guard-clause early returns
+  "PLR0913", # allow explicit keyword parameters without wrapper objects
+  "PLR0917", # allow positional arguments when natural
+  "PLR2004", # allow literal thresholds and exit codes
+  "PLW0108", # unnecessary-lambda: style outside Ruff's default set
+  "PLW2901", # redefined-loop-name: deliberate rebinding
+  "S603", # rely on S602/S604-S607/PLW1510 rather than flagging every variable argv
 ]
 
 [tool.ruff.lint.mccabe]
@@ -168,6 +189,9 @@ max-complexity = 12
   "PLR0915", # multi-step arrange/act/assert integration tests
   "S101", # assert
   "S108", # tmp paths
-  "S603", # subprocess smoke tests
-  "SLF001", # private member access OK in tests
+  "S607", # executable names without absolute paths in test subprocess calls
 ]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"unittest.mock.MagicMock".msg = "Use create_autospec(..., spec_set=True) or a typed fake instead of un-specced MagicMock."
+"unittest.mock.Mock".msg = "Use create_autospec(..., spec_set=True) or a typed fake instead of un-specced Mock."

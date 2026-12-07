@@ -83,9 +83,7 @@ def _verify_manifests(root: Path, version: str, description: str, homepage: str)
     for rel in MANIFEST_FILES:
         manifest = _read_json(root / rel)
         if manifest.get("version") != version:
-            raise ReleaseCheckError(
-                f"{rel}: version {manifest.get('version')!r} != pyproject.toml {version!r}"
-            )
+            raise ReleaseCheckError(f"{rel}: version {manifest.get('version')!r} != pyproject.toml {version!r}")
         if manifest.get("description") != description:
             raise ReleaseCheckError(f"{rel}: description differs from pyproject.toml")
         if rel in HOMEPAGE_MANIFESTS and manifest.get("homepage") != homepage:
@@ -93,20 +91,14 @@ def _verify_manifests(root: Path, version: str, description: str, homepage: str)
 
     marketplace = _read_json(root / ".claude-plugin/marketplace.json")
     if marketplace.get("description") != description:
-        raise ReleaseCheckError(
-            ".claude-plugin/marketplace.json: description differs from pyproject.toml"
-        )
+        raise ReleaseCheckError(".claude-plugin/marketplace.json: description differs from pyproject.toml")
     plugins = marketplace.get("plugins")
     if not isinstance(plugins, list) or not plugins or not isinstance(plugins[0], dict):
         raise ReleaseCheckError(".claude-plugin/marketplace.json: missing plugins[0] object")
     if plugins[0].get("description") != description:
-        raise ReleaseCheckError(
-            ".claude-plugin/marketplace.json: plugins[0].description differs from pyproject.toml"
-        )
+        raise ReleaseCheckError(".claude-plugin/marketplace.json: plugins[0].description differs from pyproject.toml")
     if plugins[0].get("homepage") != homepage:
-        raise ReleaseCheckError(
-            ".claude-plugin/marketplace.json: plugins[0].homepage differs from pyproject.toml"
-        )
+        raise ReleaseCheckError(".claude-plugin/marketplace.json: plugins[0].homepage differs from pyproject.toml")
 
 
 def verify_release(root: Path, tag: str | None = None) -> tuple[str, str]:
@@ -116,9 +108,7 @@ def verify_release(root: Path, tag: str | None = None) -> tuple[str, str]:
     if tag is None:
         return version, ""
     if tag != f"v{version}":
-        raise ReleaseCheckError(
-            f"release tag {tag!r} does not match pyproject.toml version v{version}"
-        )
+        raise ReleaseCheckError(f"release tag {tag!r} does not match pyproject.toml version v{version}")
 
     changelog_path = root / "CHANGELOG.md"
     try:

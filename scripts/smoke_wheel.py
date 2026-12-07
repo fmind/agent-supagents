@@ -1,5 +1,6 @@
 """Smoke-test the built wheel in a fresh venv with hash-locked runtime dependencies."""
 
+import os
 import shutil
 import subprocess
 import sys
@@ -9,10 +10,11 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
-def _run(args: list[str], *, cwd: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603 - fixed local uv/venv invocations.
+def _run(args: list[str], *, cwd: Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
         args,
         cwd=cwd,
+        env=env,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -77,6 +79,26 @@ def main() -> int:
             mod = _run([str(venv_python), "-m", "supagents", "--version"], cwd=tmp)
             _run([str(supagents_bin), "-h"], cwd=tmp)
             _run([str(supagents_bin), "--help"], cwd=tmp)
+
+            # Exercise compiler modules and runtime deps (ruamel.yaml, tomli_w) end-to-end.
+            smoke_home = tmp / "home"
+            smoke_proj = tmp / "project"
+            smoke_home.mkdir()
+            smoke_proj.mkdir()
+            smoke_env = {
+                **os.environ,
+                "HOME": str(smoke_home),
+                "USERPROFILE": str(smoke_home),
+                "XDG_CONFIG_HOME": str(smoke_home / ".config"),
+                "NO_COLOR": "1",
+            }
+            _run(
+                [str(supagents_bin), "init", "smoke", "--project", "-t", "claude", "-t", "codex"],
+                cwd=smoke_proj,
+                env=smoke_env,
+            )
+            _run([str(supagents_bin), "build", "--project", "--strict"], cwd=smoke_proj, env=smoke_env)
+            _run([str(supagents_bin), "check", "--project", "--strict"], cwd=smoke_proj, env=smoke_env)
         except subprocess.CalledProcessError as error:
             sys.stderr.write(f"error: command failed ({error.returncode}): {error.cmd}\n")
             if error.stderr:

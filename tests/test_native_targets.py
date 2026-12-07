@@ -1,5 +1,6 @@
 """Native serialization, explicit source roots, and safe generation contracts."""
 
+import os
 import tomllib
 from pathlib import Path
 
@@ -104,7 +105,7 @@ def test_existing_unowned_outputs_preserved_before_other_writes(tmp_path, kind):
     assert output.exists()
 
 
-@pytest.mark.parametrize("output", ["reviewer.md", "../../shared.md"])
+@pytest.mark.parametrize("output", ["reviewer.md", "../shared.md"])
 def test_source_overwrite_and_output_collision_rejected(tmp_path, output):
     root = tmp_path / "inputs"
     source(root, f"---\nCLAUDE:\n  OUTPUT: {output}\nGROK:\n  OUTPUT: {output}\n---\nReview.")
@@ -137,10 +138,7 @@ def test_cleanup_refuses_invalid_or_ambiguous_sources(tmp_path, broken):
 def test_source_dir_cli_and_config_overrides(tmp_path, run_cli: RunCLI):
     cfg = tmp_path / "supagents.yaml"
     cfg.write_text("targets:\n  CODEX:\n    project_path: dot_codex/agents\n", encoding="utf-8")
-    assert (
-        run_cli("init", "reviewer", "--project", "--source-dir", "inputs", cwd=tmp_path).exit_code
-        == 0
-    )
+    assert run_cli("init", "reviewer", "--project", "--source-dir", "inputs", cwd=tmp_path).exit_code == 0
     flags = ["--project", "--source-dir", "inputs", "--config", str(cfg), "--target", "codex"]
     assert run_cli("build", *flags, "--check", cwd=tmp_path).exit_code == 1
     assert run_cli("build", *flags, cwd=tmp_path).exit_code == 0
@@ -178,9 +176,7 @@ def test_missing_explicit_inputs_fail(tmp_path):
 
 
 @pytest.mark.parametrize("failure", ["missing", "unreadable", "broken-source-link"])
-def test_cleanup_preserves_outputs_when_sources_cannot_be_enumerated(
-    tmp_path, monkeypatch, failure, run_cli: RunCLI
-):
+def test_cleanup_preserves_outputs_when_sources_cannot_be_enumerated(tmp_path, monkeypatch, failure, run_cli: RunCLI):
     root = tmp_path / ".agents/supagents"
     path = source(root, "---\nCLAUDE: {}\n---\nReview.")
     result = core.build("project", cwd=tmp_path)
@@ -271,3 +267,101 @@ def test_init_reports_write_failure(tmp_path, run_cli: RunCLI):
     assert result.exit_code == 1
     assert "ERROR" in result.stderr
     assert root.read_text(encoding="utf-8") == "This is a file, not a directory."
+
+
+def test_symlinked_output_dir_escaping_scope_rejected_across_commands(tmp_path: Path, run_cli: RunCLI) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    victim = outside / "existing.md"
+    victim.write_text(
+        f"---\n{core.marker_line(Path('other.md'))}\nname: existing\n---\nKeep.\n",
+        encoding="utf-8",
+    )
+    repo = tmp_path / "repo"
+    source(repo / ".agents/supagents", "---\nname: agent\nCLAUDE: {}\n---\nReview.\n")
+    (repo / ".claude").mkdir()
+    (repo / ".claude/agents").symlink_to(outside)
+
+    for cmd in (
+        ("build", "--project", "--strict"),
+        ("check", "--project", "--strict", "--diff"),
+        ("clean", "--project"),
+    ):
+        res = run_cli(*cmd, cwd=repo)
+        assert res.exit_code == 1, (cmd, res.output)
+        assert "resolves outside" in res.stderr
+    assert not (outside / "agent.md").exists()
+    assert victim.is_file()
+
+
+def test_symlinked_source_dir_and_file_escaping_scope_rejected(tmp_path: Path, run_cli: RunCLI) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret = outside / "secret.md"
+    secret.write_text("---\nname: secret\nCLAUDE: {}\n---\nPRIVATE.\n", encoding="utf-8")
+
+    # 1. Symlinked default .agents/supagents escaping project scope.
+    repo1 = tmp_path / "repo1"
+    (repo1 / ".agents").mkdir(parents=True)
+    (repo1 / ".agents/supagents").symlink_to(outside)
+    for cmd in (
+        ("build", "--project", "--strict"),
+        ("check", "--project", "--strict", "--diff"),
+        ("list", "--project"),
+        ("init", "newagent", "--project"),
+    ):
+        res = run_cli(*cmd, cwd=repo1)
+        assert res.exit_code == 1, (cmd, res.output)
+        assert "PRIVATE." not in res.stdout
+        assert "resolves outside" in res.stderr
+
+    # 2. Concrete source symlink escaping project scope.
+    repo2 = tmp_path / "repo2"
+    (repo2 / ".agents/supagents").mkdir(parents=True)
+    (repo2 / ".agents/supagents/leak.md").symlink_to(secret)
+    for cmd in (
+        ("build", "--project", "--strict"),
+        ("check", "--project", "--strict", "--diff"),
+        ("list", "--project"),
+    ):
+        res = run_cli(*cmd, cwd=repo2)
+        assert res.exit_code == 1, (cmd, res.output)
+        assert "PRIVATE." not in res.stdout
+        assert "resolves outside" in res.stderr
+
+
+def test_symlinked_source_to_fifo_rejected_without_blocking(tmp_path: Path) -> None:
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("FIFO not supported on this platform")
+    fifo = tmp_path / "pipe.md"
+    os.mkfifo(fifo)
+    src_dir = tmp_path / ".agents/supagents"
+    src_dir.mkdir(parents=True)
+    (src_dir / "agent.md").symlink_to(fifo)
+
+    summary = core.build("project", cwd=tmp_path)
+    assert any("not a regular file" in msg for _, msg in summary.fatal_errors)
+    assert not summary.written
+
+
+def test_empty_and_whitespace_output_directive_blocks_build_list_and_clean(tmp_path: Path, run_cli: RunCLI) -> None:
+    src = source(
+        tmp_path / ".agents/supagents",
+        "---\nname: agent\nCLAUDE: {}\n---\nReview.\n",
+        name="agent.md",
+    )
+    assert run_cli("build", "--project", cwd=tmp_path).exit_code == 0
+    built = tmp_path / ".claude/agents/agent.md"
+    assert built.is_file()
+
+    for bad_value in ('""', '"   "'):
+        src.write_text(
+            f"---\nname: agent\nCLAUDE:\n  OUTPUT: {bad_value}\n---\nReview.\n",
+            encoding="utf-8",
+        )
+        for cmd in (("build", "--project"), ("list", "--project"), ("clean", "--project")):
+            res = run_cli(*cmd, cwd=tmp_path)
+            assert res.exit_code == 1, (bad_value, cmd, res.output)
+            assert "OUTPUT" in res.stderr
+        assert built.is_file()
+        assert not (tmp_path / ".agents/supagents/   ").exists()

@@ -4,7 +4,7 @@
 
 ## Principles
 
-- **Small, minimal core**: Keep runtime dependencies minimal (`ruamel.yaml` and `tomli-w`, stdlib `argparse` and frozen `dataclasses`) with no I/O outside documented source and output paths.
+- **Small, minimal core**: Keep runtime dependencies minimal and stdlib-first with no I/O outside documented source and output paths.
 - **Focused diffs and self-contained skills**: Source-only changes must never touch generated outputs from other repos. Keep `skills/supagent/SKILL.md` concise (`<= 110` lines) and self-contained without `../` links outside its folder.
 - **Strict offline gates**: Cover normal, boundary, and failure paths offline; never bypass Lefthook hooks with `--no-verify`.
 

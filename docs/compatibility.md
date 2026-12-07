@@ -1,13 +1,13 @@
 # Compatibility evidence
 
-This matrix records local checks on Linux (2026-11-22, v2.0.0). Host versions are observations, not minimum-version promises. CI qualifies Linux and macOS on Python 3.14, plus Linux on Python 3.12 and 3.15, separately from native hosts. Automated checks do not verify effective runtime permissions.
+This matrix records local checks on Linux (2026-12-07, v2.0.0). Host versions are observations, not minimum-version promises. CI qualifies Linux and macOS on Python 3.14, plus Linux on Python 3.12 and 3.15, separately from native hosts. Automated checks do not verify effective runtime permissions.
 
 | Target      | Host version inspected | Generated format and shared body | Native discovery              |
 | ----------- | ---------------------- | -------------------------------- | ----------------------------- |
-| Antigravity | 1.5.14                 | Passed                           | Passed, isolated global scope |
+| Antigravity | 1.5.25                 | Passed                           | Passed, isolated global scope |
 | Claude Code | Unavailable            | Passed                           | Not tested                    |
 | Codex       | Unavailable            | Passed, TOML parsed              | Not tested                    |
-| Copilot CLI | 1.0.114                | Passed                           | Not tested                    |
+| Copilot CLI | 1.0.121                | Passed                           | Not tested                    |
 | Cursor      | Unavailable            | Passed                           | Not tested                    |
 | Gemini CLI  | Unavailable            | Passed                           | Not tested                    |
 | Grok Build  | Unavailable            | Passed                           | Not tested                    |
@@ -25,7 +25,7 @@ mise run check:hosts
 - **Host probes (`mise run check:hosts`)**: builds a synthetic reviewer in a temporary project using bundled target defaults (ignoring personal config) and probes `agy agent`, `grok inspect --json`, and `opencode debug agents --standalone`. Antigravity compiles into a separate temporary `HOME`.
 - **Safety limits**: probes print only host versions and status, discard raw output, and make zero model calls. Missing tools or unconfigured mise shims report `unavailable`; a failed probe of an active tool exits nonzero.
 
-Antigravity 1.5.14's standalone `agy agent` lists global `mainAgent: true` (default) profiles in isolated global scope while omitting project profiles and `mainAgent: false` roles. [Antigravity's documentation](https://antigravity.google/docs/subagents/#agent-location-and-discovery) specifies both project and global locations; project-session and subagent-only discovery remain unverified by this listing probe.
+Antigravity 1.5.25's standalone `agy agent` lists global `mainAgent: true` (default) profiles in isolated global scope while omitting project profiles and `mainAgent: false` roles. [Antigravity's documentation](https://antigravity.google/docs/subagents/#agent-location-and-discovery) specifies both project and global locations; project-session and subagent-only discovery remain unverified by this listing probe.
 
 ## Interpret the results
 

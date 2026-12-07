@@ -48,9 +48,7 @@ def probe() -> bool:
             example_text.replace("name: reviewer\n", f"name: {name}\n", 1),
             encoding="utf-8",
         )
-        built = core.build(
-            "project", config=Config(targets=dict(DEFAULT_TARGETS)), cwd=project, strict=True
-        )
+        built = core.build("project", config=Config(targets=dict(DEFAULT_TARGETS)), cwd=project, strict=True)
         if built.fatal_errors or built.error_count or built.warning_count:
             raise RuntimeError("synthetic compatibility source did not compile cleanly")
         # Standalone `agy agent` lists global profiles. Compile into a disposable
@@ -87,7 +85,7 @@ def probe() -> bool:
             }
             if command := shutil.which(executable):
                 try:
-                    version = subprocess.run(  # noqa: S603 - fixed commands resolved from the local tool PATH.
+                    version = subprocess.run(
                         [command, "--version"],
                         cwd=project,
                         capture_output=True,
@@ -100,10 +98,8 @@ def probe() -> bool:
                     )
                     record["version"] = version.stdout.strip().splitlines()[0]
                     if discovery is not None:
-                        probe_env = (
-                            {**os.environ, "HOME": str(probe_home)} if target == "AGY" else None
-                        )
-                        result = subprocess.run(  # noqa: S603 - fixed commands resolved from the local tool PATH.
+                        probe_env = {**os.environ, "HOME": str(probe_home)} if target == "AGY" else None
+                        result = subprocess.run(
                             [command, *discovery],
                             cwd=project,
                             capture_output=True,

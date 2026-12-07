@@ -9,6 +9,7 @@ from pathlib import Path
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
 from ruamel.yaml.error import YAMLError
+from ruamel.yaml.events import AliasEvent
 
 SOURCE_FILENAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*\.md$")
 PARTIAL_FILENAME_RE = re.compile(r"^_[a-z0-9][a-z0-9_-]*\.md$")
@@ -49,10 +50,19 @@ class Source:
 
 
 def _make_yaml() -> YAML:
-    yaml = YAML(typ="rt")
+    yaml = YAML(typ="rt", pure=True)
     yaml.indent(mapping=2, sequence=4, offset=2)
     yaml.preserve_quotes = True
     yaml.width = 4096
+    composer = yaml.composer
+    compose_node = composer.compose_node
+
+    def _compose_no_alias(parent: object, index: object) -> object:
+        if yaml.parser.check_event(AliasEvent):
+            raise YAMLError("YAML aliases are not supported")
+        return compose_node(parent, index)
+
+    composer.compose_node = _compose_no_alias
     return yaml
 
 
@@ -125,8 +135,6 @@ def parse_extends(value: object) -> list[str]:
             raise ParseError(f"invalid partial reference in 'extends': {raw!r}")
         filename = raw if raw.endswith(".md") else f"{raw}.md"
         if not PARTIAL_FILENAME_RE.match(filename):
-            raise ParseError(
-                f"invalid partial reference in 'extends': {raw!r}; expected '_name' or '_name.md'"
-            )
+            raise ParseError(f"invalid partial reference in 'extends': {raw!r}; expected '_name' or '_name.md'")
         out.append(filename)
     return out

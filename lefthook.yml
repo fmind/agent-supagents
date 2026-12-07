@@ -3,23 +3,38 @@
 
 glob_matcher: doublestar
 output: [summary, failure, execution_out]
-# Jobs run in list order: formatters fix and restage only the staged files, then checks validate the tree.
+# Keep commits fast on staged files; run full checks (including network audit) then tests on push.
 pre-commit:
   jobs:
     - name: format docs and config
       glob: "**/*.{json,jsonc,md,toml,yaml,yml}"
-      run: mise run format:dprint {staged_files}
+      run: mise run format:dprint -- {staged_files}
       stage_fixed: true
     - name: format Python
       glob: "**/*.py"
-      run: mise run format:python {staged_files}
+      run: mise run format:python -- {staged_files}
       stage_fixed: true
-    - name: check
-      run: mise run check:local
+    - name: safety checks
+      group:
+        parallel: true
+        jobs:
+          - name: check leaks (staged)
+            run: mise run check:leaks:staged
+          - name: check Python lint
+            glob: "{**/*.py,pyproject.toml}"
+            run: mise run check:lint
+          - name: check Python types
+            glob: "{**/*.py,pyproject.toml}"
+            run: mise run check:types
 pre-push:
-  parallel: true
   jobs:
-    - name: scan vulnerabilities
-      run: mise run check:network
+    - name: static and security checks
+      group:
+        parallel: true
+        jobs:
+          - name: local static checks
+            run: mise run check:local
+          - name: scan vulnerabilities
+            run: mise run check:network
     - name: test
       run: mise run test

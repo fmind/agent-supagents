@@ -13,7 +13,7 @@ Frontmatter fields split into shared metadata and target blocks:
 Two uppercase directives are supported inside a target:
 
 - `APPEND_BODY`: append host-specific instructions after the shared body (chained base-then-child when inheriting).
-- `OUTPUT`: override the output file. Relative paths resolve beside the source; `~` expands to the current home. Paths outside the selected scope warn.
+- `OUTPUT`: override the output file. Relative paths resolve beside the source; `~` expands to the current home. Empty, whitespace, NUL, or out-of-scope paths are rejected.
 
 ### Partial inheritance
 
@@ -117,7 +117,7 @@ supagents build --project --strict
 supagents check --project --strict --json
 ```
 
-- **Scaffolding (`init`)**: `--target` is repeatable, case-insensitive, accepts custom targets from `--config`, and rejects unknown targets. Without `--target`, all nine bundled targets are included. `-n`/`--dry-run` previews creation without writing. Start from the [reviewer example](../examples/reviewer.md) for practical defaults.
+- **Scaffolding (`init`)**: `--target` is repeatable, case-insensitive, accepts custom targets from `--config`, and rejects unknown targets. Without `--target`, all configured targets are included (all nine bundled targets by default). `-n`/`--dry-run` previews creation without writing. Start from the [reviewer example](../examples/reviewer.md) for practical defaults.
 - **Previews (`--diff`, `-n`/`--dry-run`)**: `build --diff` previews additions and edits as unified diffs without writing; `check --diff` also previews obsolete files as removals. Output is plain text with zero emoji or markup rewriting.
 - **Machine output (`--json`, `-q`/`--quiet`)**: all five commands accept `--json` (one JSON object on `stdout`, empty `stdout` + `stderr` diagnostics on fatal failure) and `-q`/`--quiet` to suppress routine status lines. Color follows TTY, `NO_COLOR`, and `TERM=dumb`. Every `--json` payload includes `ok`, `command`, `scope`, and `source_dir`:
   - `build` / `check`: adds `dry_run`, `orphan_scan_skipped`, `written`, `unchanged`, `obsolete`, `warnings` (`[{source, message}]`), `errors` (`[{source, message}]`), `mappings` (`[{source, target, output}]`), and `diffs` (`{path: diff}`) when `--diff` is passed.
@@ -129,10 +129,10 @@ supagents check --project --strict --json
 
 ## Safety guarantees
 
-- **Validate before writing**: builds validate every source, UTF-8 encoding, output collision, and existing-file ownership before writing. Each file is written via same-directory temp file + `fsync` + atomic rename, honoring umask.
-- **Ownership markers**: only marker-bearing regular files are overwritten; handwritten files, symlinks, directories, and FIFOs fail closed. Back up and reconcile handwritten files into sources instead of adding markers manually.
-- **Safe cleanup (`clean`)**: removes only marker-bearing orphan files in configured output directories, preserving handwritten files, symlinks, sources, and partials (even when directories overlap). Invalid or missing sources abort cleanup with exact failing paths; auto-detected global cleanup requires `--global`, `--yes` (`-y`), or interactive TTY confirmation (`--no-input` disables prompts).
-- **Safe scaffolding (`init`)**: refuses source symlinks even with `--force` and writes regular files atomically.
+- **Validate before writing**: builds validate every source (rejecting YAML aliases, non-regular files, and symlinks escaping scope), UTF-8 encoding, output scope containment, output collisions, and existing-file ownership before writing. Each file is written via same-directory temp file + `fsync` + atomic rename, honoring umask.
+- **Ownership markers**: only marker-bearing regular files are overwritten; handwritten files, symlinks, symlinked directories escaping scope, directories, and FIFOs fail closed. Back up and reconcile handwritten files into sources instead of adding markers manually.
+- **Safe cleanup (`clean`)**: removes only marker-bearing regular orphan files in configured output directories (re-verifying ownership before unlink), preserving handwritten files, symlinks, sources, and partials (even when directories overlap). Invalid, missing, or out-of-scope sources and target directories abort cleanup with exact failing paths; auto-detected global cleanup requires `--global`, `--yes` (`-y`), or interactive TTY confirmation (`--no-input` disables prompts).
+- **Safe scaffolding (`init`)**: refuses source symlinks and symlinked source directories escaping scope even with `--force`, writing regular files atomically.
 
 ## Exit codes
 
@@ -173,4 +173,4 @@ gemini extensions install https://github.com/fmind/agent-supagents
 copilot plugin install fmind/agent-supagents
 ```
 
-The `.pre-commit-hooks.yaml` hook runs `supagents build` for conventional `.agents/supagents/*.md` and `_*.md` sources. Custom layouts must override `args` and `files`. Pin a released tag or immutable revision in downstream configuration.
+The `.pre-commit-hooks.yaml` hook runs `supagents build --project --strict` for conventional `.agents/supagents/*.md` and `_*.md` sources. Custom layouts must override `args` and `files`. Pin a released tag or immutable revision in downstream configuration.

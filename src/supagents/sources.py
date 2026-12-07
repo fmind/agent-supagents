@@ -1,5 +1,6 @@
 """Parse Markdown sources, ``_*.md`` partials, and DAG inheritance."""
 
+import errno
 import stat
 from collections.abc import Set as AbstractSet
 from copy import deepcopy
@@ -21,9 +22,10 @@ from supagents.frontmatter import (
     compute_frontmatter,
     dump_yaml,
     parse_extends,
+    parse_frontmatter,
     split_frontmatter,
 )
-from supagents.frontmatter import parse_frontmatter as _parse_frontmatter
+from supagents.render import NonRegularFileError, escapes_scope, read_regular_utf8, scope_root_dir
 
 __all__ = [
     "BODY_SLOT",
@@ -34,7 +36,6 @@ __all__ = [
     "ParseError",
     "Source",
     "TargetBlock",
-    "_parse_frontmatter",
     "collect_sources",
     "compute_body",
     "compute_frontmatter",
@@ -42,6 +43,7 @@ __all__ = [
     "iter_markdown_files",
     "merge_sources",
     "parse_extends",
+    "parse_frontmatter",
     "parse_source",
     "resolve_inheritance",
     "split_frontmatter",
@@ -53,9 +55,7 @@ def _parse_target_block(name: str, value: object, src: Source) -> TargetBlock | 
     if value is None:
         return TargetBlock(frontmatter=CommentedMap())
     if not isinstance(value, CommentedMap):
-        src.warnings.append(
-            f"target {name!r} must be a YAML mapping (got {type(value).__name__}); skipping"
-        )
+        src.warnings.append(f"target {name!r} must be a YAML mapping (got {type(value).__name__}); skipping")
         return None
 
     fm = CommentedMap()
@@ -70,10 +70,10 @@ def _parse_target_block(name: str, value: object, src: Source) -> TargetBlock | 
             continue
         match k:
             case "OUTPUT":
-                if not isinstance(v, str):
+                if not isinstance(v, str) or not v.strip() or "\0" in v:
                     src.errors.append(
-                        f"directive 'OUTPUT' in target {name!r} must be a string; "
-                        f"skipping this target's emit"
+                        f"directive 'OUTPUT' in target {name!r} must be a non-empty path string "
+                        f"without NUL characters; skipping this target's emit"
                     )
                     return None
                 output = v
@@ -83,13 +83,9 @@ def _parse_target_block(name: str, value: object, src: Source) -> TargetBlock | 
                 elif isinstance(v, str):
                     append_body = v
                 else:
-                    src.warnings.append(
-                        f"directive 'APPEND_BODY' in target {name!r} must be a string; ignored"
-                    )
+                    src.warnings.append(f"directive 'APPEND_BODY' in target {name!r} must be a string; ignored")
             case _:
-                src.warnings.append(
-                    f"unknown directive {k!r} in target {name!r} (known: {', '.join(DIRECTIVES)})"
-                )
+                src.warnings.append(f"unknown directive {k!r} in target {name!r} (known: {', '.join(DIRECTIVES)})")
     return TargetBlock(frontmatter=fm, output=output, append_body=append_body)
 
 
@@ -104,9 +100,7 @@ def _populate_source_fields(src: Source, fm: CommentedMap, known_targets: Abstra
             src.shared_frontmatter[key] = value
             continue
         if key not in known_targets:
-            src.warnings.append(
-                f"unknown top-level key {key!r} (known targets: {', '.join(sorted(known_targets))})"
-            )
+            src.warnings.append(f"unknown top-level key {key!r} (known targets: {', '.join(sorted(known_targets))})")
             continue
         if value is False:
             src.disabled_targets.add(key)
@@ -118,17 +112,36 @@ def _populate_source_fields(src: Source, fm: CommentedMap, known_targets: Abstra
             src.disabled_targets.add(key)
 
 
+def _read_source_file(path: Path, *, kind: str, partial: bool, allowed_root: Path | None) -> str:
+    if allowed_root is not None and not path.resolve().is_relative_to(allowed_root):
+        raise ParseError(f"{kind} resolves outside allowed root: {path.name}")
+    try:
+        return read_regular_utf8(path, follow_symlinks=not partial)
+    except NonRegularFileError as e:
+        raise ParseError(f"{kind} is not a regular file: {path.name}") from e
+    except OSError as e:
+        if partial and e.errno == errno.ELOOP:
+            raise ParseError(f"refusing symlinked partial: {path.name}") from e
+        raise
+
+
 def _parse_single(
-    path: Path, root: Path, known_targets: AbstractSet[str], *, partial: bool = False
+    path: Path,
+    root: Path,
+    known_targets: AbstractSet[str],
+    *,
+    partial: bool = False,
+    allowed_root: Path | None = None,
 ) -> tuple[Source, list[str]]:
     """Parse one concrete source or ``_*.md`` partial without resolving ``extends``."""
     pattern = PARTIAL_FILENAME_RE if partial else SOURCE_FILENAME_RE
+    kind = "partial" if partial else "source"
     if not pattern.match(path.name):
-        kind = "partial" if partial else "source"
         raise ParseError(f"{kind} filename must match {pattern.pattern} (got {path.name!r})")
 
-    fm_text, body = split_frontmatter(path.read_text(encoding="utf-8").removeprefix("\ufeff"))
-    fm = _parse_frontmatter(fm_text)
+    raw_text = _read_source_file(path, kind=kind, partial=partial, allowed_root=allowed_root)
+    fm_text, body = split_frontmatter(raw_text.removeprefix("\ufeff"))
+    fm = parse_frontmatter(fm_text)
     extends_list = parse_extends(fm["extends"]) if "extends" in fm else []
 
     if not partial and not extends_list and not body.strip():
@@ -141,9 +154,7 @@ def _parse_single(
     except ValueError:
         rel_path = Path(path.name)
 
-    src = Source(
-        path=path, name=path.stem, rel_path=rel_path, shared_frontmatter=CommentedMap(), body=body
-    )
+    src = Source(path=path, name=path.stem, rel_path=rel_path, shared_frontmatter=CommentedMap(), body=body)
     _populate_source_fields(src, fm, known_targets)
     if partial and (src.errors or src.warnings):
         raise ParseError(f"invalid partial {path.name}: {(src.errors or src.warnings)[0]}")
@@ -176,9 +187,7 @@ def merge_sources(base: Source, child: Source, *, is_partial: bool) -> Source:
         if tname in merged_targets:
             bblock = merged_targets[tname]
             merged_append = (
-                compute_body(bblock.append_body, cblock.append_body)
-                if bblock.append_body
-                else cblock.append_body
+                compute_body(bblock.append_body, cblock.append_body) if bblock.append_body else cblock.append_body
             )
             merged_targets[tname] = TargetBlock(
                 frontmatter=compute_frontmatter(bblock.frontmatter, cblock.frontmatter),
@@ -208,9 +217,10 @@ def _get_raw_source(
     cache: dict[Path, tuple[Source, list[str]]],
     *,
     is_part: bool,
+    allowed_root: Path | None = None,
 ) -> tuple[Source, list[str]]:
     if not is_part:
-        return _parse_single(target_path, root, known_targets, partial=False)
+        return _parse_single(target_path, root, known_targets, partial=False, allowed_root=allowed_root)
     if target_path.is_symlink():
         raise ParseError(f"refusing symlinked partial: {target_path.name}")
     resolved = target_path.resolve()
@@ -242,9 +252,7 @@ def _visit_partial(
         return
     next_visiting = (*visiting, resolved)
     for ref in parent_refs:
-        _visit_partial(
-            root / ref, root, known_targets, cache, failed_partials, next_visiting, seen, ordered
-        )
+        _visit_partial(root / ref, root, known_targets, cache, failed_partials, next_visiting, seen, ordered)
     seen.add(resolved)
     ordered.append(raw_src)
 
@@ -257,10 +265,13 @@ def resolve_inheritance(
     partial: bool,
     raw_cache: dict[Path, tuple[Source, list[str]]] | None = None,
     failed_partials: AbstractSet[Path] | None = None,
+    allowed_root: Path | None = None,
 ) -> Source:
     """Parse ``path`` and apply deduplicated post-order ``extends`` ancestors."""
     cache = raw_cache if raw_cache is not None else {}
-    raw_leaf, leaf_extends = _get_raw_source(path, root, known_targets, cache, is_part=partial)
+    raw_leaf, leaf_extends = _get_raw_source(
+        path, root, known_targets, cache, is_part=partial, allowed_root=allowed_root
+    )
     if not leaf_extends:
         return raw_leaf
 
@@ -268,9 +279,7 @@ def resolve_inheritance(
     seen: set[Path] = set()
     ancestors: list[Source] = []
     for ref in leaf_extends:
-        _visit_partial(
-            root / ref, root, known_targets, cache, failed_partials, visiting, seen, ancestors
-        )
+        _visit_partial(root / ref, root, known_targets, cache, failed_partials, visiting, seen, ancestors)
 
     acc = ancestors[0]
     for ancestor in ancestors[1:]:
@@ -299,16 +308,29 @@ def iter_markdown_files(root: Path, *, partial: bool = False) -> list[Path]:
 
 
 def _resolve_collect_root(
-    scope: Scope, cwd: Path, source_dir: Path | None
-) -> tuple[Path | None, list[tuple[Path, str]]]:
+    scope: Scope, cwd: Path, source_dir: Path | None, *, require_exists: bool
+) -> tuple[Path | None, Path | None, list[tuple[Path, str]]]:
     if source_dir is None:
-        return source_root(scope, cwd), []
+        root = source_root(scope, cwd)
+        scope_dir = scope_root_dir(scope, cwd)
+        try:
+            exists_or_link = root.exists() or root.is_symlink()
+            if exists_or_link and escapes_scope(root, scope_dir, enforce_always=True):
+                return None, None, [(root, f"source directory resolves outside {scope_dir}")]
+            if require_exists and not root.is_dir():
+                return None, None, [(root, "source directory does not exist")]
+            return root, scope_dir.resolve(), []
+        except (OSError, RuntimeError) as e:
+            return None, None, [(root, str(e))]
     try:
         root = source_dir.expanduser()
         is_dir = root.is_dir()
+        allowed_root = root.resolve() if is_dir else None
     except (OSError, RuntimeError) as e:
-        return None, [(source_dir, str(e))]
-    return (root, []) if is_dir else (None, [(root, "source directory does not exist")])
+        return None, None, [(source_dir, str(e))]
+    if not is_dir:
+        return None, None, [(root, "source directory does not exist")]
+    return root, allowed_root, []
 
 
 def _validate_partials(
@@ -350,13 +372,18 @@ def _validate_partials(
 
 
 def collect_sources(
-    scope: Scope, config: Config, cwd: Path, source_dir: Path | None = None
+    scope: Scope,
+    config: Config,
+    cwd: Path,
+    source_dir: Path | None = None,
+    *,
+    require_exists: bool = False,
 ) -> tuple[list[Source], list[Path], list[tuple[Path, str]]]:
     """Parse every source and partial in ``scope``.
 
     Returns ``(sources, partial_paths, fatal_errors)``.
     """
-    root, root_errors = _resolve_collect_root(scope, cwd, source_dir)
+    root, allowed_root, root_errors = _resolve_collect_root(scope, cwd, source_dir, require_exists=require_exists)
     if root is None:
         return [], [], root_errors
     try:
@@ -371,9 +398,7 @@ def collect_sources(
 
     known_targets = set(config.targets)
     fatal_errors: list[tuple[Path, str]] = []
-    raw_cache, failed_partials = _validate_partials(
-        partial_paths, root, known_targets, fatal_errors
-    )
+    raw_cache, failed_partials = _validate_partials(partial_paths, root, known_targets, fatal_errors)
     sources: list[Source] = []
     for path in paths:
         try:
@@ -384,6 +409,7 @@ def collect_sources(
                 partial=False,
                 raw_cache=raw_cache,
                 failed_partials=failed_partials,
+                allowed_root=allowed_root,
             )
         except InheritedPartialError:
             continue

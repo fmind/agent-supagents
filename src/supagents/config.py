@@ -17,6 +17,7 @@ from typing import Literal, Self
 
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
+from ruamel.yaml.events import AliasEvent
 
 Scope = Literal["global", "project"]
 OutputFormat = Literal["markdown", "toml"]
@@ -50,10 +51,6 @@ def _validate_path(value: object, field_name: str) -> Path:
         path = value
     else:
         raise TypeError(f"{field_name} must be a path string")
-    try:
-        path.expanduser()
-    except RuntimeError as e:
-        raise ValueError(f"{field_name} home directory cannot be expanded") from e
     return path
 
 
@@ -158,6 +155,20 @@ DEFAULT_TARGETS: Mapping[str, TargetConfig] = MappingProxyType(
 )
 
 
+def _safe_yaml() -> YAML:
+    yaml = YAML(typ="safe", pure=True)
+    composer = yaml.composer
+    compose_node = composer.compose_node
+
+    def _compose_no_alias(parent: object, index: object) -> object:
+        if yaml.parser.check_event(AliasEvent):
+            raise YAMLError("YAML aliases are not supported")
+        return compose_node(parent, index)
+
+    composer.compose_node = _compose_no_alias
+    return yaml
+
+
 def _load_user_yaml(path: Path | None) -> dict[str, object]:
     explicit = path is not None
     try:
@@ -176,7 +187,7 @@ def _load_user_yaml(path: Path | None) -> dict[str, object]:
     if not is_file:
         return {}
     try:
-        loaded = YAML(typ="safe").load(resolved.read_text(encoding="utf-8"))
+        loaded = _safe_yaml().load(resolved.read_text(encoding="utf-8"))
     except (YAMLError, OSError, UnicodeError, RecursionError) as e:
         raise ConfigError(f"invalid YAML in {resolved}: {e}") from e
     if loaded is not None and not isinstance(loaded, dict):
@@ -189,9 +200,7 @@ def _merge_user_targets(user: dict[str, object]) -> dict[str, dict[str, object]]
     if unknown_top:
         keys = ", ".join(sorted(map(str, unknown_top)))
         raise ConfigError(f"invalid config: unknown top-level key(s): {keys}")
-    merged: dict[str, dict[str, object]] = {
-        name: asdict(target) for name, target in DEFAULT_TARGETS.items()
-    }
+    merged: dict[str, dict[str, object]] = {name: asdict(target) for name, target in DEFAULT_TARGETS.items()}
     user_targets = user.get("targets")
     if "targets" in user and not isinstance(user_targets, dict):
         raise ConfigError("targets must be a mapping")
@@ -202,9 +211,7 @@ def _merge_user_targets(user: dict[str, object]) -> dict[str, dict[str, object]]
         if not isinstance(name, str) or not isinstance(value, dict):
             raise ConfigError("targets require string names and mapping values")
         if not name.upper().isupper():
-            raise ConfigError(
-                "invalid config: target names must contain a letter with an uppercase form"
-            )
+            raise ConfigError("invalid config: target names must contain a letter with an uppercase form")
         key = name.upper()
         if key in seen_keys:
             raise ConfigError(f"invalid config: duplicate target name {key!r}")

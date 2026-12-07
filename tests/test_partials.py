@@ -13,9 +13,7 @@ from tests.conftest import MakeSource
 
 
 @pytest.mark.parametrize("ref", ["_reviewer", "_reviewer.md"], ids=["stem", "with_ext"])
-def test_partial_inheritance_single_and_body_slot(
-    tmp_path: Path, make_source: MakeSource, ref: str
-) -> None:
+def test_partial_inheritance_single_and_body_slot(tmp_path: Path, make_source: MakeSource, ref: str) -> None:
     make_source(
         "_reviewer.md",
         "---\n"
@@ -47,9 +45,9 @@ def test_partial_inheritance_single_and_body_slot(
         f"# Security\n\nAudit boundaries.\n",
     )
 
-    assert [
-        p.name for p in sources.iter_markdown_files(tmp_path / ".agents/supagents", partial=False)
-    ] == ["security.md"]
+    assert [p.name for p in sources.iter_markdown_files(tmp_path / ".agents/supagents", partial=False)] == [
+        "security.md"
+    ]
     summary = core.build("project", cwd=tmp_path, strict=True)
     assert not summary.fatal_errors
     assert not summary.error_count
@@ -72,9 +70,7 @@ def test_partial_inheritance_single_and_body_slot(
     assert "## Output Contract" in codex
 
 
-def test_partial_inheritance_multiple_chained_and_diamond(
-    tmp_path: Path, make_source: MakeSource
-) -> None:
+def test_partial_inheritance_multiple_chained_and_diamond(tmp_path: Path, make_source: MakeSource) -> None:
     make_source(
         "_common.md",
         "---\n"
@@ -129,9 +125,7 @@ def test_partial_inheritance_multiple_chained_and_diamond(
         pytest.param("[_preamble, _slot]", id="preamble_then_slot"),
     ],
 )
-def test_partial_sibling_slot_preservation(
-    tmp_path: Path, make_source: MakeSource, order: str
-) -> None:
+def test_partial_sibling_slot_preservation(tmp_path: Path, make_source: MakeSource, order: str) -> None:
     make_source("_slot.md", "---\nCLAUDE: {}\n---\n{{BODY}}\n\n## Output Contract\n")
     make_source("_preamble.md", "---\nCLAUDE: {}\n---\nAlways check security.\n")
     make_source("leaf.md", f"---\nextends: {order}\nname: leaf\n---\nInspect code.\n")
@@ -151,19 +145,9 @@ def test_partial_prepend_and_inherited_body(tmp_path: Path, make_source: MakeSou
 
     summary = core.build("project", cwd=tmp_path, strict=True)
     assert not summary.fatal_errors
-    assert "Base guidance.\n\nChild step." in (tmp_path / ".claude/agents/with_child.md").read_text(
-        encoding="utf-8"
-    )
-    assert (
-        (tmp_path / ".claude/agents/inherit_only.md")
-        .read_text(encoding="utf-8")
-        .endswith("Base guidance.\n")
-    )
-    assert (
-        (tmp_path / ".claude/agents/whitespace_only.md")
-        .read_text(encoding="utf-8")
-        .endswith("Base guidance.\n")
-    )
+    assert "Base guidance.\n\nChild step." in (tmp_path / ".claude/agents/with_child.md").read_text(encoding="utf-8")
+    assert (tmp_path / ".claude/agents/inherit_only.md").read_text(encoding="utf-8").endswith("Base guidance.\n")
+    assert (tmp_path / ".claude/agents/whitespace_only.md").read_text(encoding="utf-8").endswith("Base guidance.\n")
 
 
 def test_partial_target_opt_out_and_reenable(tmp_path: Path, make_source: MakeSource) -> None:
@@ -178,8 +162,7 @@ def test_partial_target_opt_out_and_reenable(tmp_path: Path, make_source: MakeSo
     )
     make_source(
         "with_codex.md",
-        "---\nextends: _no_codex\nname: with_codex\ndescription: Re-enabled\n"
-        "CODEX: {}\n---\nBody.\n",
+        "---\nextends: _no_codex\nname: with_codex\ndescription: Re-enabled\nCODEX: {}\n---\nBody.\n",
     )
     make_source("standalone.md", "---\nCLAUDE: {}\nCODEX: false\n---\nSolo.\n")
 
@@ -195,9 +178,7 @@ def test_partial_target_opt_out_and_reenable(tmp_path: Path, make_source: MakeSo
     assert not (tmp_path / ".codex/agents/standalone.toml").exists()
 
 
-def test_malformed_child_target_suppresses_inherited_base(
-    tmp_path: Path, make_source: MakeSource
-) -> None:
+def test_malformed_child_target_suppresses_inherited_base(tmp_path: Path, make_source: MakeSource) -> None:
     make_source("_base.md", "---\nCLAUDE:\n  model: sonnet\nAGY: {}\n---\n{{BODY}}\n")
     make_source("child.md", '---\nextends: _base\nCLAUDE: "false"\n---\nBody.\n')
 
@@ -208,9 +189,7 @@ def test_malformed_child_target_suppresses_inherited_base(
     assert not (tmp_path / ".claude/agents/child.md").exists()
 
 
-def test_parse_source_empty_body_and_yaml_recursion_errors(
-    tmp_path: Path, make_source: MakeSource
-) -> None:
+def test_parse_source_empty_body_and_yaml_recursion_errors(tmp_path: Path, make_source: MakeSource) -> None:
     make_source("_fm.md", "---\nCLAUDE: {}\n---\n")
     make_source("_slot.md", "---\nCLAUDE: {}\n---\n{{BODY}}\n")
     empty_leaf = make_source("empty_leaf.md", "---\nextends: _fm\nname: x\n---\n")
@@ -300,9 +279,7 @@ def test_partial_validation_failures_block_all_writes(
     assert not (tmp_path / ".claude/agents/good.md").exists()
 
 
-def test_partial_symlink_and_unreferenced_warning_fail_closed(
-    tmp_path: Path, make_source: MakeSource
-) -> None:
+def test_partial_symlink_and_unreferenced_warning_fail_closed(tmp_path: Path, make_source: MakeSource) -> None:
     outside = tmp_path / "outside.md"
     outside.write_text("---\nCLAUDE: {}\n---\n", encoding="utf-8")
     link = tmp_path / ".agents/supagents/_link.md"
@@ -318,9 +295,7 @@ def test_partial_symlink_and_unreferenced_warning_fail_closed(
     assert not (tmp_path / ".claude/agents/good.md").exists()
 
 
-def test_output_cannot_overwrite_partial_and_clean_preserves_partial(
-    tmp_path: Path, make_source: MakeSource
-) -> None:
+def test_output_cannot_overwrite_partial_and_clean_preserves_partial(tmp_path: Path, make_source: MakeSource) -> None:
     partial = make_source(
         "_reviewer.md",
         f"---\n{core.marker_line(Path('old.md'))}\nCLAUDE: {{}}\n---\n{{{{BODY}}}}\n",
@@ -336,9 +311,7 @@ def test_output_cannot_overwrite_partial_and_clean_preserves_partial(
     root = tmp_path / "overlap"
     root.mkdir()
     kept_partial = root / "_shared.md"
-    kept_partial.write_text(
-        f"---\n{core.marker_line(Path('legacy.md'))}\nCODEX: {{}}\n---\n", encoding="utf-8"
-    )
+    kept_partial.write_text(f"---\n{core.marker_line(Path('legacy.md'))}\nCODEX: {{}}\n---\n", encoding="utf-8")
     (root / "agent.md").write_text(
         "---\nextends: _shared\nname: agent\ndescription: Overlap\n---\nBody.\n", encoding="utf-8"
     )
@@ -356,9 +329,7 @@ def test_output_cannot_overwrite_partial_and_clean_preserves_partial(
     assert partial.exists()
 
 
-def test_concrete_symlinks_do_not_collide_in_raw_cache(
-    tmp_path: Path, make_source: MakeSource
-) -> None:
+def test_concrete_symlinks_do_not_collide_in_raw_cache(tmp_path: Path, make_source: MakeSource) -> None:
     empty_partial = make_source("_empty.md", "---\nCLAUDE: {}\n---\n")
     concrete_to_partial = tmp_path / ".agents/supagents/alias.md"
     concrete_to_partial.symlink_to(empty_partial)
@@ -378,9 +349,7 @@ def test_concrete_symlinks_do_not_collide_in_raw_cache(
     assert (tmp_path / ".claude/agents/second.md").exists()
 
 
-def test_partial_failure_reported_once_without_child_duplication(
-    tmp_path: Path, make_source: MakeSource
-) -> None:
+def test_partial_failure_reported_once_without_child_duplication(tmp_path: Path, make_source: MakeSource) -> None:
     make_source("_a.md", "---\nextends: _z\n---\n")
     broken = make_source("_z.md", "---\nTYPO: {}\n---\n")
     make_source("child.md", "---\nextends: _a\n---\nBody.\n")
