@@ -2,6 +2,31 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.1.0] - 2026-12-07
+
+### 🚀 Features
+
+- Add bundled `PI` target (`~/.pi/agent/agents/` and `.pi/agents/`, Markdown `.md`) across target defaults, [examples/reviewer.md](examples/reviewer.md), host probes, manifests, tests, docs, and the `/supagent` skill (#3).
+- Include all configured custom targets when running `supagents init` without `--target` and emit absolute `path` values consistently in `init --json`.
+- Publish `Home`, `Usage`, and `Compatibility` pages plus `llms.txt` and Copy-as-Markdown in the Zensical documentation site.
+
+### ⚠️ Breaking Changes
+
+- Reject `OUTPUT:` frontmatter directives that resolve outside the selected scope as hard errors instead of warnings, and reject empty, whitespace-only, or NUL `OUTPUT:` values.
+- Reject YAML aliases (`*alias`) in source frontmatter and configuration files (always using pure-Python parsing in `ruamel.yaml`), and update `.pre-commit-hooks.yaml` to run `supagents build --project --strict`.
+
+### 🐛 Bug Fixes
+
+- Fail closed on symlinked source or output directories escaping the selected scope across `build`, `check`, `list`, `clean`, and `init`, and reject non-regular source symlink targets (such as FIFOs) without blocking.
+- Use `O_NOFOLLOW | O_NONBLOCK` with `fstat` when reading outputs and orphans, and re-verify generated ownership markers immediately before `clean` unlinks files.
+- Fix `--verbose` mislabeling aborted or failed build plans as `unchanged`, propagate true failing output paths and `orphan_scan_skipped` when `check` or `clean` orphan scanning fails, and complete `clean` unlinks before stdout writes under `BrokenPipeError`.
+- Defer `~` expansion in `TargetConfig` until path use so `--project` builds succeed when `$HOME` is unset or unmapped, replace fail-open `os.umask(0)` in `atomic_write`, and make `DEFAULT_TARGETS` and `Config.targets` immutable mappings.
+
+### 🧹 Miscellaneous
+
+- Extract focused CLI, frontmatter, and rendering modules under 450 LOC with lazy imports for faster `--help`/`--version` startup, drop redundant internal facade plumbing, and exercise an end-to-end compile cycle in `scripts/smoke_wheel.py`.
+- Consolidate GitHub Pages deployment into tag-gated `cd.yml` (with SemVer downgrade protection and release-synced deploys), adopt shared `fmind/.github/actions/setup-mise`, lock `mise.lock` checks in `check:tasks`, harden `security.yml`, and upgrade development tooling (`ty` 1.2, `pytest-randomly`, `jactionlint` 2.7, `dprint` 0.66, `lefthook` 2.3).
+
 ## [2.0.0] - 2026-11-22
 
 ### ⚠️ Breaking Changes
