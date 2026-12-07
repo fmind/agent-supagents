@@ -13,6 +13,7 @@ This matrix records local checks on Linux (2026-12-07, v2.0.0). Host versions ar
 | Grok Build  | Unavailable            | Passed                           | Not tested                    |
 | Kilo Code   | Unavailable            | Passed                           | Not tested                    |
 | OpenCode    | Unavailable            | Passed                           | Not tested                    |
+| Pi          | 1.8.0                  | Passed                           | Not tested                    |
 
 ## Reproduce
 
@@ -21,7 +22,7 @@ mise run test
 mise run check:hosts
 ```
 
-- **Compiler verification (`tests/test_verification.py`)**: compiles [the reviewer example](../examples/reviewer.md) for all nine bundled targets, checks shared-body preservation and Codex TOML, and verifies idempotence and orphan absence.
+- **Compiler verification (`tests/test_verification.py`)**: compiles [the reviewer example](../examples/reviewer.md) for all ten bundled targets, checks shared-body preservation and Codex TOML, and verifies idempotence and orphan absence.
 - **Host probes (`mise run check:hosts`)**: builds a synthetic reviewer in a temporary project using bundled target defaults (ignoring personal config) and probes `agy agent`, `grok inspect --json`, and `opencode debug agents --standalone`. Antigravity compiles into a separate temporary `HOME`.
 - **Safety limits**: probes print only host versions and status, discard raw output, and make zero model calls. Missing tools or unconfigured mise shims report `unavailable`; a failed probe of an active tool exits nonzero.
 

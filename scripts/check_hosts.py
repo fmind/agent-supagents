@@ -21,6 +21,7 @@ HOSTS = {
     "GROK": ("grok", ["inspect", "--json"]),
     "KILO": ("kilo", None),
     "OPENCODE": ("opencode", ["debug", "agents", "--standalone"]),
+    "PI": ("pi", None),
 }
 
 

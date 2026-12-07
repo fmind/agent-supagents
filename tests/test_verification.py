@@ -49,7 +49,7 @@ def test_scalar_like_scaffold_names_round_trip(tmp_path: Path, name: str, run_cl
     assert data["name"] == name
     result = run_cli("check", "--project", "--strict", cwd=tmp_path)
     assert result.exit_code == 0, result.output
-    assert "9 unchanged" in result.stdout
+    assert "10 unchanged" in result.stdout
 
 
 @pytest.mark.parametrize("target", ["true", "my: tool"])

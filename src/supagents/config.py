@@ -151,6 +151,10 @@ DEFAULT_TARGETS: Mapping[str, TargetConfig] = MappingProxyType(
             global_path=Path("~/.config/kilo/agents"),
             project_path=Path(".kilo/agents"),
         ),
+        "PI": TargetConfig(
+            global_path=Path("~/.pi/agent/agents"),
+            project_path=Path(".pi/agents"),
+        ),
     }
 )
 

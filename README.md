@@ -28,6 +28,7 @@ The final check reports `0 would change, 2 unchanged, 0 obsolete, 0 warnings, 0 
 | `GROK`     | Grok Build     | `.grok/agents/<name>.md`         |
 | `KILO`     | Kilo Code      | `.kilo/agents/<name>.md`         |
 | `OPENCODE` | OpenCode       | `.opencode/agents/<name>.md`     |
+| `PI`       | Pi             | `.pi/agents/<name>.md`           |
 
 ## One source, native settings
 
@@ -45,7 +46,7 @@ CODEX:
 Read the assigned files and requirements. Return findings with file and line references, evidence, and unresolved gaps. Do not implement fixes or delegate further work.
 ```
 
-Save this source as `.agents/supagents/reviewer.md`. The [complete reviewer example](https://github.com/fmind/agent-supagents/blob/main/examples/reviewer.md) includes all nine targets; retain only those you use. Shared `_*.md` partials reduce duplication across roles via `extends` and `{{BODY}}` (see [partial inheritance](https://github.com/fmind/agent-supagents/blob/main/docs/usage.md#partial-inheritance)).
+Save this source as `.agents/supagents/reviewer.md`. The [complete reviewer example](https://github.com/fmind/agent-supagents/blob/main/examples/reviewer.md) includes all ten targets; retain only those you use. Shared `_*.md` partials reduce duplication across roles via `extends` and `{{BODY}}` (see [partial inheritance](https://github.com/fmind/agent-supagents/blob/main/docs/usage.md#partial-inheritance)).
 
 Only declared target blocks produce outputs. Supagents preserves the Markdown body and merges shared metadata with each target's overrides; Codex receives the body as TOML `developer_instructions`. It does not translate tool names, permissions, or model IDs.
 
@@ -60,7 +61,7 @@ Only declared target blocks produce outputs. Supagents preserves the Markdown bo
 | `list`                                     | Show source-to-output mappings (plain table or `--json`)               |
 | `clean --dry-run`                          | Preview obsolete generated files before `clean` removes them           |
 
-Every command supports `-h`/`--help`, `--project` / `--global`, repeatable `-t`/`--target`, `-c`/`--config`, `--source-dir`, `-q`/`--quiet`, and `--json`. `init` without `--target` includes all configured targets (all nine bundled targets by default). `build --check` remains an alias for `check`.
+Every command supports `-h`/`--help`, `--project` / `--global`, repeatable `-t`/`--target`, `-c`/`--config`, `--source-dir`, `-q`/`--quiet`, and `--json`. `init` without `--target` includes all configured targets (all ten bundled targets by default). `build --check` remains an alias for `check`.
 
 By default, a local `.agents/supagents/` selects project scope; otherwise the CLI uses `~/.agents/supagents/`. Builds refuse to overwrite handwritten files, symlinks, sources, or colliding outputs. `clean` refuses invalid or ambiguous sources and requires `--global`, `--yes`, or interactive confirmation before deleting auto-detected global files.
 

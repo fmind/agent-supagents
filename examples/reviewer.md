@@ -31,6 +31,8 @@ OPENCODE:
     glob: allow
     grep: allow
     list: allow
+PI:
+  tools: read, grep, find, ls
 ---
 
 # Reviewer

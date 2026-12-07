@@ -31,7 +31,7 @@ def test_default_targets_and_config_targets_are_immutable() -> None:
         cfg.targets["EXTRA"] = DEFAULT_TARGETS["CLAUDE"]  # ty: ignore[invalid-assignment]
 
 
-def test_default_targets_cover_all_nine_bundled_clis() -> None:
+def test_default_targets_cover_all_ten_bundled_clis() -> None:
     assert set(DEFAULT_TARGETS) == {
         "AGY",
         "CLAUDE",
@@ -42,6 +42,7 @@ def test_default_targets_cover_all_nine_bundled_clis() -> None:
         "CURSOR",
         "OPENCODE",
         "KILO",
+        "PI",
     }
 
 
@@ -51,6 +52,7 @@ def test_default_targets_cover_all_nine_bundled_clis() -> None:
         ("CURSOR", Path("~/.cursor/agents"), Path(".cursor/agents")),
         ("OPENCODE", Path("~/.config/opencode/agents"), Path(".opencode/agents")),
         ("KILO", Path("~/.config/kilo/agents"), Path(".kilo/agents")),
+        ("PI", Path("~/.pi/agent/agents"), Path(".pi/agents")),
     ],
 )
 def test_new_default_targets_have_expected_paths(target: str, global_path: Path, project_path: Path) -> None:

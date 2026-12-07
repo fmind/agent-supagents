@@ -31,6 +31,7 @@
         "grok",
         "kilo-code",
         "opencode",
+        "pi-coding-agent",
         "subagent"
       ],
       "category": "workflow"

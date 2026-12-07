@@ -20,6 +20,7 @@ keywords = [
   "grok",
   "kilo-code",
   "opencode",
+  "pi-coding-agent",
   "subagent",
 ]
 classifiers = [

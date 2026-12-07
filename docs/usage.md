@@ -77,6 +77,7 @@ Codex output requires nonempty `name` and `description` strings and reserves `de
 | `GROK`     | `~/.grok/agents/`            | Markdown / `.md`       |
 | `KILO`     | `~/.config/kilo/agents/`     | Markdown / `.md`       |
 | `OPENCODE` | `~/.config/opencode/agents/` | Markdown / `.md`       |
+| `PI`       | `~/.pi/agent/agents/`        | Markdown / `.md`       |
 
 Antigravity and Gemini CLI are separate targets and directories. OpenCode and Kilo global directories can be overridden for a custom config home.
 
@@ -117,7 +118,7 @@ supagents build --project --strict
 supagents check --project --strict --json
 ```
 
-- **Scaffolding (`init`)**: `--target` is repeatable, case-insensitive, accepts custom targets from `--config`, and rejects unknown targets. Without `--target`, all configured targets are included (all nine bundled targets by default). `-n`/`--dry-run` previews creation without writing. Start from the [reviewer example](../examples/reviewer.md) for practical defaults.
+- **Scaffolding (`init`)**: `--target` is repeatable, case-insensitive, accepts custom targets from `--config`, and rejects unknown targets. Without `--target`, all configured targets are included (all ten bundled targets by default). `-n`/`--dry-run` previews creation without writing. Start from the [reviewer example](../examples/reviewer.md) for practical defaults.
 - **Previews (`--diff`, `-n`/`--dry-run`)**: `build --diff` previews additions and edits as unified diffs without writing; `check --diff` also previews obsolete files as removals. Output is plain text with zero emoji or markup rewriting.
 - **Machine output (`--json`, `-q`/`--quiet`)**: all five commands accept `--json` (one JSON object on `stdout`, empty `stdout` + `stderr` diagnostics on fatal failure) and `-q`/`--quiet` to suppress routine status lines. Color follows TTY, `NO_COLOR`, and `TERM=dumb`. Every `--json` payload includes `ok`, `command`, `scope`, and `source_dir`:
   - `build` / `check`: adds `dry_run`, `orphan_scan_skipped`, `written`, `unchanged`, `obsolete`, `warnings` (`[{source, message}]`), `errors` (`[{source, message}]`), `mappings` (`[{source, target, output}]`), and `diffs` (`{path: diff}`) when `--diff` is passed.
@@ -153,7 +154,7 @@ See [CHANGELOG.md](../CHANGELOG.md) for full release notes.
 
 ## Native behavior and verification
 
-The [compatibility matrix](compatibility.md) records tested versions and separates compiler, discovery, and permission evidence. Consult upstream host documentation for fields and discovery: [Antigravity](https://antigravity.google/docs/subagents/), [Claude Code](https://code.claude.com/docs/en/sub-agents), [Codex](https://learn.chatgpt.com/docs/agent-configuration/subagents), [Copilot](https://docs.github.com/en/copilot/reference/custom-agents-configuration), [Cursor](https://cursor.com/docs/subagents), [Gemini CLI](https://geminicli.com/docs/core/subagents/), [Grok Build](https://docs.x.ai/build/features/subagents), [Kilo Code](https://kilo.ai/docs/customize/custom-subagents), and [OpenCode](https://opencode.ai/docs/agents/).
+The [compatibility matrix](compatibility.md) records tested versions and separates compiler, discovery, and permission evidence. Consult upstream host documentation for fields and discovery: [Antigravity](https://antigravity.google/docs/subagents/), [Claude Code](https://code.claude.com/docs/en/sub-agents), [Codex](https://learn.chatgpt.com/docs/agent-configuration/subagents), [Copilot](https://docs.github.com/en/copilot/reference/custom-agents-configuration), [Cursor](https://cursor.com/docs/subagents), [Gemini CLI](https://geminicli.com/docs/core/subagents/), [Grok Build](https://docs.x.ai/build/features/subagents), [Kilo Code](https://kilo.ai/docs/customize/custom-subagents), [OpenCode](https://opencode.ai/docs/agents/), and [Pi](https://github.com/earendil-works/pi/tree/main/packages/coding-agent/examples/extensions/subagent).
 
 Avoid pinning models unless the task needs one; omission and `inherit` are host-specific. Tool allowlists use native names, shell tools can still mutate files without an edit tool, and Codex sandbox defaults can be overridden by parent runtime policy. Agent instructions alone are not access control.
 

@@ -613,11 +613,11 @@ def test_init_scaffolds_source_and_supports_dry_run(run_cli: RunCLI, tmp_path: P
     text = src.read_text(encoding="utf-8")
     assert "name: reviewer" in text
     assert "# Reviewer" in text
-    for block in ("CLAUDE:", "GEMINI:", "COPILOT:", "CURSOR:", "OPENCODE:", "KILO:"):
+    for block in ("CLAUDE:", "GEMINI:", "COPILOT:", "CURSOR:", "OPENCODE:", "KILO:", "PI:"):
         assert block in text, block
 
 
-def test_init_output_builds_nine_targets(run_cli: RunCLI, tmp_path: Path) -> None:
+def test_init_output_builds_ten_targets(run_cli: RunCLI, tmp_path: Path) -> None:
     run_cli("init", "reviewer", "--project", cwd=tmp_path)
     result = run_cli("build", "--project", cwd=tmp_path)
     assert result.exit_code == 0, result.output
@@ -631,6 +631,7 @@ def test_init_output_builds_nine_targets(run_cli: RunCLI, tmp_path: Path) -> Non
         tmp_path / ".cursor" / "agents" / "reviewer.md",
         tmp_path / ".opencode" / "agents" / "reviewer.md",
         tmp_path / ".kilo" / "agents" / "reviewer.md",
+        tmp_path / ".pi" / "agents" / "reviewer.md",
     ]
     for path in expected:
         assert path.exists(), path
@@ -745,16 +746,16 @@ def test_verbose_does_not_mislabel_aborted_or_failed_plans_as_unchanged(
 def test_init_includes_configured_custom_targets_and_absolute_json_path(run_cli: RunCLI, tmp_path: Path) -> None:
     cfg = tmp_path / "supagents.yaml"
     cfg.write_text(
-        "targets:\n  PI:\n    global_path: ~/.pi/agent/agents\n    project_path: .pi/agents\n",
+        "targets:\n  MYTOOL:\n    global_path: ~/.mytool/agents\n    project_path: .mytool/agents\n",
         encoding="utf-8",
     )
     res = run_cli("init", "reviewer", "--project", "--source-dir", "inputs", "-c", str(cfg), "--json", cwd=tmp_path)
     assert res.exit_code == 0, res.output
     data = json.loads(res.stdout)
-    assert "PI" in data["targets"]
+    assert "MYTOOL" in data["targets"]
     assert Path(data["path"]).is_absolute()
     assert Path(data["path"]).parent == Path(data["source_dir"])
-    assert "PI: {}" in Path(data["path"]).read_text(encoding="utf-8")
+    assert "MYTOOL: {}" in Path(data["path"]).read_text(encoding="utf-8")
 
 
 def test_check_with_drift_and_unreadable_output_dir_reports_failing_dir(

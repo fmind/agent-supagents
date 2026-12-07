@@ -1,6 +1,6 @@
 # AGENTS.md
 
-`agent-supagents` (`supagents`) compiles one Markdown source into native subagent files across Antigravity, Claude Code, Codex, Gemini CLI, GitHub Copilot, Grok, Cursor, OpenCode, and Kilo Code.
+`agent-supagents` (`supagents`) compiles one Markdown source into native subagent files across Antigravity, Claude Code, Codex, Gemini CLI, GitHub Copilot, Grok, Cursor, OpenCode, Kilo Code, and Pi.
 
 ## Principles
 
