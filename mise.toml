@@ -170,7 +170,7 @@ description = "Build the documentation site and Python distributions"
 depends = ["build:docs", "build:package"]
 
 [tasks."build:docs"]
-description = "Build the single-page README documentation site (Zensical)"
+description = "Build the documentation site (Zensical)"
 sources = ["zensical.toml", "README.md", "docs/**/*", "pyproject.toml", "uv.lock"]
 outputs = ["site/index.html"]
 run = "uv run --locked zensical build --clean --strict"

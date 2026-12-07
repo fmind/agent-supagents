@@ -118,7 +118,7 @@ supagents build --project --strict
 supagents check --project --strict --json
 ```
 
-- **Scaffolding (`init`)**: `--target` is repeatable, case-insensitive, accepts custom targets from `--config`, and rejects unknown targets. Without `--target`, all configured targets are included (all ten bundled targets by default). `-n`/`--dry-run` previews creation without writing. Start from the [reviewer example](../examples/reviewer.md) for practical defaults.
+- **Scaffolding (`init`)**: `--target` is repeatable, case-insensitive, accepts custom targets from `--config`, and rejects unknown targets. Without `--target`, all configured targets are included (all ten bundled targets by default). `-n`/`--dry-run` previews creation without writing. Start from the [reviewer example](https://github.com/fmind/agent-supagents/blob/main/examples/reviewer.md) for practical defaults.
 - **Previews (`--diff`, `-n`/`--dry-run`)**: `build --diff` previews additions and edits as unified diffs without writing; `check --diff` also previews obsolete files as removals. Output is plain text with zero emoji or markup rewriting.
 - **Machine output (`--json`, `-q`/`--quiet`)**: all five commands accept `--json` (one JSON object on `stdout`, empty `stdout` + `stderr` diagnostics on fatal failure) and `-q`/`--quiet` to suppress routine status lines. Color follows TTY, `NO_COLOR`, and `TERM=dumb`. Every `--json` payload includes `ok`, `command`, `scope`, and `source_dir`:
   - `build` / `check`: adds `dry_run`, `orphan_scan_skipped`, `written`, `unchanged`, `obsolete`, `warnings` (`[{source, message}]`), `errors` (`[{source, message}]`), `mappings` (`[{source, target, output}]`), and `diffs` (`{path: diff}`) when `--diff` is passed.
@@ -150,7 +150,7 @@ supagents check --project --strict --json
 - **From 1.5 to 1.6**: lowercase `extends` is reserved for `_*.md` partials (non-`_*` values fail with `ParseError`), `_*.md` files are excluded from concrete sources, and warnings/errors inside partials fail closed.
 - **From 1.2/1.3 to 1.4+**: `build --check` rejects obsolete outputs and missing source directories, `list` fails on invalid sources, and invalid config shapes fail closed instead of falling back to defaults.
 
-See [CHANGELOG.md](../CHANGELOG.md) for full release notes.
+See [CHANGELOG.md](https://github.com/fmind/agent-supagents/blob/main/CHANGELOG.md) for full release notes.
 
 ## Native behavior and verification
 
@@ -162,7 +162,7 @@ Give each child agent the exact task, relevant files or diff, acceptance criteri
 
 ## Plugins and hooks
 
-The [/supagent skill](../skills/supagent/SKILL.md) explains operation; skill or plugin installation does not install the Python CLI. Install a matching Supagents package separately (`uv tool install supagents`). Install the standalone skill or host plugins from this repository:
+The [/supagent skill](https://github.com/fmind/agent-supagents/blob/main/skills/supagent/SKILL.md) explains operation; skill or plugin installation does not install the Python CLI. Install a matching Supagents package separately (`uv tool install supagents`). Install the standalone skill or host plugins from this repository:
 
 ```bash
 skills add fmind/agent-supagents -s supagent

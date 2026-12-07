@@ -7,12 +7,11 @@ site_author = "Médéric Hurier (Fmind)"
 copyright = "Copyright &copy; 2026 Médéric Hurier (Fmind)"
 repo_url = "https://github.com/fmind/agent-supagents"
 repo_name = "fmind/agent-supagents"
-exclude_docs = """
-compatibility.md
-usage.md
-"""
+edit_uri = "edit/main/docs/"
 nav = [
   { "Home" = "index.md" },
+  { "Usage" = "usage.md" },
+  { "Compatibility" = "compatibility.md" },
 ]
 extra_css = ["stylesheets/fmind.css"]
 watch = ["README.md"]
@@ -21,9 +20,17 @@ watch = ["README.md"]
 variant = "modern"
 language = "en"
 features = [
+  "content.action.copy",
+  "content.action.edit",
+  "content.action.view",
   "content.code.copy",
   "content.code.select",
+  "navigation.footer",
+  "navigation.instant",
+  "navigation.instant.prefetch",
   "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
   "toc.follow",
 ]
 
@@ -70,6 +77,9 @@ pymdownx.highlight.pygments_lang_class = true
 pymdownx.snippets.base_path = ["."]
 pymdownx.snippets.check_paths = true
 pymdownx.superfences = {}
+
+[project.plugins.llmstxt]
+sections = { "Documentation" = ["index.md", "usage.md", "compatibility.md"] }
 
 [project.plugins.social]
 

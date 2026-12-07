@@ -19,6 +19,6 @@
 ## Layout
 
 - **`src/supagents/` & `tests/`**: CLI/compiler package and isolated offline test suite.
-- **`docs/`, `skills/`, & `examples/`**: Zensical single-page docs site, user `/supagent` skill (`skills/supagent/SKILL.md`), harness manifests (`.claude-plugin/`, `gemini-extension.json`, `plugin.json`), and portable example.
+- **`docs/`, `skills/`, & `examples/`**: Zensical docs site, user `/supagent` skill (`skills/supagent/SKILL.md`), harness manifests (`.claude-plugin/`, `gemini-extension.json`, `plugin.json`), and portable example.
 - **`scripts/` & `.agents/skills/`**: Host discovery, isolated wheel smoke test, release verification, and repo workflows (`harnesses`, `release`).
 - **Docs & policies**: [README.md](README.md) owns user quickstart; contribution, conduct, and security defaults inherit from `fmind/.github`.
