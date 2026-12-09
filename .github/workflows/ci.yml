@@ -29,16 +29,26 @@ jobs:
         os: [ubuntu-26.04, macos-15]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
+          fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}
           persist-credentials: false
       - name: Set up mise tools
-        uses: fmind/.github/actions/setup-mise@14333076f41b81cbd784d076f68983ed24c1f884 # v1.1.0
+        uses: fmind/.github/actions/setup-mise@v2.0.0
         with:
           version: 2026.12.3
           cache: ${{ !startsWith(github.ref, 'refs/tags/') }}
       - name: Run canonical gate
         run: mise run all
+      - name: Audit PR test diff and branch coverage
+        if: ${{ runner.os == 'Linux' && github.event_name == 'pull_request' }}
+        run: mise run check:test-diff
+      - name: Publish diff-cover summary
+        if: ${{ !cancelled() && runner.os == 'Linux' && github.event_name == 'pull_request' }}
+        run: |
+          if [ -f .cache/diff-cover.md ]; then
+            cat .cache/diff-cover.md >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Reject generated drift
         run: git status --short && [ -z "$(git status --porcelain)" ]
       - name: Check minimum Python (3.12)

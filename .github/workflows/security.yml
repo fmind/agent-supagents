@@ -22,12 +22,12 @@ jobs:
       contents: read
     steps:
       - name: Checkout complete history
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Set up mise tools
-        uses: fmind/.github/actions/setup-mise@14333076f41b81cbd784d076f68983ed24c1f884 # v1.1.0
+        uses: fmind/.github/actions/setup-mise@v2.0.0
         with:
           version: 2026.12.3
           cache: false

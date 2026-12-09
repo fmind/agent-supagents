@@ -6,7 +6,8 @@ min_version = "2026.12.3"
 [settings]
 lockfile = true
 lockfile_platforms = ["linux-arm64", "linux-x64", "macos-arm64"]
-minimum_release_age = "0d"
+# 48h supply-chain cooldown; temporarily set "0d" only when patching a fresh CVE.
+minimum_release_age = "2d"
 
 [tool_config]
 locked = true
@@ -27,6 +28,15 @@ lefthook = "2.3.1"
 python = "3.14.10"
 shellcheck = "0.12.0"
 uv = "0.13.13"
+
+[tools."github:github/gh-actions-lock"]
+bin = "gh-actions-lock"
+version = "0.5.1"
+
+[tools."github:github/gh-actions-lock".platforms]
+linux-arm64 = { asset_pattern = "linux-arm64" }
+linux-x64 = { asset_pattern = "linux-amd64" }
+macos-arm64 = { asset_pattern = "darwin-arm64" }
 
 [tasks.all]
 alias = "a"
@@ -84,12 +94,18 @@ depends = ["check:vuln"]
 
 [tasks."check:actions"]
 alias = "ca"
-description = "Lint GitHub Actions workflows and shell snippets offline (jactionlint + shellcheck)"
-run = "jactionlint --profile pedantic"
+description = "Lint GitHub Actions workflows, lockfile coverage, and shell snippets offline (jactionlint + shellcheck + gh-actions-lock)"
+run = [
+  "jactionlint --profile pedantic",
+  "gh-actions-lock --verify-local",
+]
 
 [tasks."check:actions:online"]
-description = "Audit GitHub Actions workflows with online checks"
-run = "jactionlint --online=strict --strict-exit"
+description = "Audit GitHub Actions workflows and lockfile provenance online (jactionlint + gh-actions-lock)"
+run = [
+  "jactionlint --online=strict --strict-exit",
+  "gh-actions-lock --verify",
+]
 
 [tasks."check:deps"]
 alias = "cd"
@@ -153,6 +169,82 @@ description = "Run offline tests with branch coverage and a visible randomly see
 env.TZ = "UTC"
 # Keep the pytest header (prints --randomly-seed for flake replay).
 run = "uv run --locked pytest --cov --cov-report="
+
+[tasks."check:test-diff"]
+description = "Audit diff for test weakening and verify branch coverage on changed lines"
+env.TZ = "UTC"
+usage = 'arg "[base]" default="" help="Git base ref (default: origin/$GITHUB_BASE_REF, origin/main, or HEAD)"'
+run = '''
+#!/usr/bin/env python3
+import os, re, subprocess, sys
+from pathlib import Path
+
+def pick_base() -> str:
+    if arg := os.environ.get("usage_base", "").strip():
+        return arg
+    if gh_base := os.environ.get("GITHUB_BASE_REF", "").strip():
+        return f"origin/{gh_base}"
+    if subprocess.run(["git", "rev-parse", "--verify", "--quiet", "origin/main"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+        return "origin/main"
+    return "HEAD"
+
+base = pick_base()
+mb = subprocess.run(["git", "merge-base", base, "HEAD"], capture_output=True, text=True)
+diff_ref = mb.stdout.strip() if mb.returncode == 0 and mb.stdout.strip() else base
+diff = subprocess.run(["git", "-c", "diff.mnemonicprefix=false", "-c", "diff.noprefix=false", "diff", "-U0", diff_ref, "--", "*.py", "pyproject.toml"], capture_output=True, text=True, check=True).stdout
+py_bad = re.compile(r"pragma:\s*no cover|#\s*(?:type|ty):\s*ignore\b")
+test_bad = re.compile(r"(?:\.|@)skip(?:if|If|Unless)?\b|\bxfail\b|mark\.wip\b|#\s*noqa\b")
+toml_bad = re.compile(r"\b(?:fail_under|filterwarnings|deselect|omit|exclude_also)\b|ty-baseline\.json|--update-baseline")
+assert_re, match_re = re.compile(r"^\s*assert\b"), re.compile(r"\bmatch=")
+
+hits: list[str] = []
+counts: dict[str, list[int]] = {}
+cur_old, cur_file, in_hunk = "", "", False
+for line in diff.splitlines():
+    if line.startswith("diff --git "):
+        cur_old, cur_file, in_hunk = "", "", False
+    elif not in_hunk and line.startswith("--- "):
+        cur_old = line[6:] if line.startswith("--- a/") else ""
+    elif not in_hunk and line.startswith("+++ "):
+        cur_file = cur_old if line == "+++ /dev/null" else (line[6:] if line.startswith("+++ b/") else line[4:])
+    elif line.startswith("@@ "):
+        in_hunk = True
+    elif in_hunk and line.startswith("-"):
+        if cur_file.startswith("tests/"):
+            c = counts.setdefault(cur_file, [0, 0, 0, 0])
+            c[0] += bool(assert_re.search(line[1:]))
+            c[2] += bool(match_re.search(line[1:]))
+    elif in_hunk and line.startswith("+"):
+        body = line[1:]
+        if cur_file.startswith("tests/"):
+            c = counts.setdefault(cur_file, [0, 0, 0, 0])
+            c[1] += bool(assert_re.search(body))
+            c[3] += bool(match_re.search(body))
+        if cur_file == "pyproject.toml":
+            if toml_bad.search(body):
+                hits.append(f"{cur_file}: +{body.strip()}")
+        elif py_bad.search(body) or (cur_file.startswith("tests/") and test_bad.search(body)):
+            hits.append(f"{cur_file}: +{body.strip()}")
+for path, (rem_a, add_a, rem_m, add_m) in counts.items():
+    if rem_a > add_a:
+        hits.append(f"{path}: net assert drop ({rem_a} removed, {add_a} added)")
+    if rem_m > add_m:
+        hits.append(f"{path}: net match= drop ({rem_m} removed, {add_m} added)")
+untracked = subprocess.run(["git", "ls-files", "-z", "-o", "--exclude-standard", "--", "*.py"], capture_output=True, check=True).stdout
+for raw in filter(None, untracked.split(b"\0")):
+    rel = raw.decode("utf-8", errors="replace")
+    for idx, text in enumerate(Path(rel).read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        if py_bad.search(text) or (rel.startswith("tests/") and test_bad.search(text)):
+            hits.append(f"{rel}:{idx}: {text.strip()}")
+
+Path(".cache").mkdir(exist_ok=True)
+fail_under = os.environ.get("DIFF_COVER_FAIL_UNDER", "90")
+pytest_rc = subprocess.run(["uv", "run", "--locked", "pytest", "--cov", "--cov-report=xml:.cache/coverage.xml"]).returncode
+cov_rc = 0 if pytest_rc else subprocess.run(["uv", "run", "--locked", "diff-cover", ".cache/coverage.xml", "--branch-coverage", f"--compare-branch={base}", "--include-untracked", "--format", "markdown:.cache/diff-cover.md", f"--fail-under={fail_under}"]).returncode
+if hits:
+    sys.stderr.write("Test-weakening signals found:\n" + "\n".join(f"  - {h}" for h in hits) + "\n")
+sys.exit(1 if (hits or pytest_rc or cov_rc) else 0)
+'''
 
 [tasks.coverage]
 alias = "v"

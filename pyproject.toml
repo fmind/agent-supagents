@@ -54,6 +54,7 @@ Security = "https://github.com/fmind/agent-supagents/security/policy"
 [dependency-groups]
 dev = [
   "deptry>=0.25.1",
+  "diff-cover>=12.0.0",
   "pytest-cov>=7.1.0",
   "pytest-randomly>=5.1.0",
   "pytest-socket>=0.8.1",

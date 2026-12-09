@@ -29,11 +29,11 @@ jobs:
       contents: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Set up mise tools
-        uses: fmind/.github/actions/setup-mise@14333076f41b81cbd784d076f68983ed24c1f884 # v1.1.0
+        uses: fmind/.github/actions/setup-mise@v2.0.0
         with:
           version: 2026.12.3
           tools: python uv
@@ -49,7 +49,7 @@ jobs:
       - name: Record distribution hashes
         run: sha256sum dist/*.whl dist/*.tar.gz > python-package.sha256
       - name: Upload distributions
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: python-package-distributions
           path: |
@@ -59,7 +59,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - name: Upload documentation artifact
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        uses: actions/upload-pages-artifact@v5.0.0
         with:
           path: site
   attest:
@@ -74,7 +74,7 @@ jobs:
       artifact-metadata: write # Associate provenance with repository artifacts.
     steps:
       - name: Download distributions
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@v8.0.2
         with:
           name: python-package-distributions
       - name: Verify distribution hashes
@@ -82,7 +82,7 @@ jobs:
       - name: Verify distribution count
         run: test "$(find dist -maxdepth 1 -type f | wc -l)" -eq 2
       - name: Attest distribution provenance
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        uses: actions/attest@v4.2.2
         with:
           subject-path: |
             dist/*.whl
@@ -99,7 +99,7 @@ jobs:
       id-token: write # Authenticate to PyPI Trusted Publishing and create PEP 740 attestations.
     steps:
       - name: Download distributions
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@v8.0.2
         with:
           name: python-package-distributions
       - name: Verify distribution hashes
@@ -107,7 +107,7 @@ jobs:
       - name: Verify distribution count
         run: test "$(find dist -maxdepth 1 -type f | wc -l)" -eq 2
       - name: Publish distributions to PyPI
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        uses: pypa/gh-action-pypi-publish@v1.14.3
         with:
           packages-dir: dist/
           skip-existing: true
@@ -120,11 +120,11 @@ jobs:
       contents: write # Publish the GitHub release after PyPI succeeds.
     steps:
       - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: Download distributions
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@v8.0.2
         with:
           name: python-package-distributions
       - name: Verify distribution hashes
@@ -176,4 +176,4 @@ jobs:
       - name: Deploy documentation
         id: deployment
         if: ${{ steps.latest.outputs.tag == github.ref_name }}
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        uses: actions/deploy-pages@v5.0.1
