@@ -19,7 +19,7 @@ Maintain target definitions, scaffolds, examples, and isolated discovery probes 
 1. Check upstream host documentation for native paths, file suffixes, frontmatter/TOML fields, tool names, and standalone agent listing flags.
 1. Update the code, manifests, ignores, and example assets in lockstep:
    - [src/supagents/config.py](../../../src/supagents/config.py): `DEFAULT_TARGETS` (`global_path`, `project_path`, `filename_suffix`, `format`, `body_key`).
-   - [src/supagents/cli_commands.py](../../../src/supagents/cli_commands.py): `_INIT_TARGET_DEFAULTS` non-empty boilerplate overrides (keep `AGY` at default `mainAgent: true` so `agy agent` discovers it).
+   - [src/supagents/core.py](../../../src/supagents/core.py): `_INIT_TARGET_DEFAULTS` non-empty boilerplate overrides (keep `AGY` at default `mainAgent: true` so `agy agent` discovers it).
    - [examples/reviewer.md](../../../examples/reviewer.md): valid current native metadata for all bundled targets.
    - [scripts/check_hosts.py](../../../scripts/check_hosts.py): CLI executable and standalone discovery command.
    - [.gitignore](../../../.gitignore) and `keywords` arrays in [pyproject.toml](../../../pyproject.toml), [.claude-plugin/plugin.json](../../../.claude-plugin/plugin.json), [.claude-plugin/marketplace.json](../../../.claude-plugin/marketplace.json), and [plugin.json](../../../plugin.json).

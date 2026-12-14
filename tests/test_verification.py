@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from supagents import core, sources
+from supagents import core, frontmatter, render, sources
 from supagents.config import DEFAULT_TARGETS
 from tests.conftest import MakeSource, RunCLI
 
@@ -74,7 +74,7 @@ def test_overlapping_output_directory_preserves_marked_source(tmp_path: Path, co
     root.mkdir()
     source = root / "reviewer.md"
     source.write_text(
-        f"---\n{core.marker_line(Path('old.md'))}\n"
+        f"---\n{render.marker_line(Path('old.md'))}\n"
         "name: reviewer\ndescription: Review changes\nCODEX: {}\n---\nReview.\n",
         encoding="utf-8",
     )
@@ -208,7 +208,7 @@ def test_unreadable_output_directory_fails_closed(
 def test_output_diff_preserves_missing_final_newline(tmp_path: Path) -> None:
     path = tmp_path / "agent.md"
     path.write_text("old", encoding="utf-8")
-    diff = core.output_diff(path, "new\n")
+    diff = render.output_diff(path, "new\n")
     assert "-old\n\\ No newline at end of file\n+new\n" in diff
 
 
@@ -225,7 +225,7 @@ def test_documented_reviewer_compiles_for_every_bundled_target(tmp_path: Path) -
             assert metadata["sandbox_mode"] == "read-only"
             body = metadata["developer_instructions"]
         else:
-            _, body = sources.split_frontmatter(plan.rendered)
+            _, body = frontmatter.split_frontmatter(plan.rendered)
         assert body.strip() == plan.source.body.strip()
     checked = core.check("project", cwd=tmp_path, source_dir=source.parent)
     assert not checked.written

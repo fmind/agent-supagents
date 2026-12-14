@@ -1,6 +1,7 @@
 """Parse Markdown sources, ``_*.md`` partials, and DAG inheritance."""
 
 import errno
+import os
 import stat
 from collections.abc import Set as AbstractSet
 from copy import deepcopy
@@ -8,7 +9,7 @@ from pathlib import Path
 
 from ruamel.yaml.comments import CommentedMap
 
-from supagents.config import DEFAULT_TARGETS, Config, Scope, source_root
+from supagents.config import DEFAULT_TARGETS, Config, Scope, scope_root_dir, source_root
 from supagents.frontmatter import (
     BODY_SLOT,
     DIRECTIVES,
@@ -20,33 +21,24 @@ from supagents.frontmatter import (
     TargetBlock,
     compute_body,
     compute_frontmatter,
-    dump_yaml,
     parse_extends,
     parse_frontmatter,
     split_frontmatter,
 )
-from supagents.render import NonRegularFileError, escapes_scope, read_regular_utf8, scope_root_dir
+from supagents.fs import (
+    NonRegularFileError,
+    check_parent_dirs,
+    escapes_scope,
+    has_control_chars,
+    read_regular_utf8,
+)
 
 __all__ = [
-    "BODY_SLOT",
-    "DIRECTIVES",
-    "PARTIAL_FILENAME_RE",
-    "SOURCE_FILENAME_RE",
-    "InheritedPartialError",
-    "ParseError",
-    "Source",
-    "TargetBlock",
     "collect_sources",
-    "compute_body",
-    "compute_frontmatter",
-    "dump_yaml",
     "iter_markdown_files",
     "merge_sources",
-    "parse_extends",
-    "parse_frontmatter",
     "parse_source",
     "resolve_inheritance",
-    "split_frontmatter",
 ]
 
 
@@ -70,10 +62,10 @@ def _parse_target_block(name: str, value: object, src: Source) -> TargetBlock | 
             continue
         match k:
             case "OUTPUT":
-                if not isinstance(v, str) or not v.strip() or "\0" in v:
+                if not isinstance(v, str) or not v.strip() or has_control_chars(v):
                     src.errors.append(
                         f"directive 'OUTPUT' in target {name!r} must be a non-empty path string "
-                        f"without NUL characters; skipping this target's emit"
+                        f"without control characters; skipping this target's emit"
                     )
                     return None
                 output = v
@@ -150,7 +142,7 @@ def _parse_single(
         raise ParseError("partial body may contain at most one {{BODY}} placeholder")
 
     try:
-        rel_path = path.resolve().relative_to(root.resolve())
+        rel_path = Path(os.path.normpath(path.absolute())).relative_to(Path(os.path.normpath(root.absolute())))
     except ValueError:
         rel_path = Path(path.name)
 
@@ -173,8 +165,12 @@ def _merge_body(base_body: str, child_body: str, *, is_partial: bool) -> str:
         return base_body
     c_trimmed = child_body.strip("\n")
     if is_partial and BODY_SLOT not in child_body:
-        return base_body.replace(BODY_SLOT, f"{c_trimmed}\n\n{BODY_SLOT}").strip("\n")
-    return base_body.replace(BODY_SLOT, c_trimmed).strip("\n")
+        merged = base_body.replace(BODY_SLOT, f"{c_trimmed}\n\n{BODY_SLOT}", 1).strip("\n")
+    else:
+        merged = base_body.replace(BODY_SLOT, c_trimmed, 1).strip("\n")
+    if is_partial and merged.count(BODY_SLOT) > 1:
+        raise ParseError("merged partial body may contain at most one {{BODY}} placeholder")
+    return merged
 
 
 def merge_sources(base: Source, child: Source, *, is_partial: bool) -> Source:
@@ -317,6 +313,8 @@ def _resolve_collect_root(
             exists_or_link = root.exists() or root.is_symlink()
             if exists_or_link and escapes_scope(root, scope_dir, enforce_always=True):
                 return None, None, [(root, f"source directory resolves outside {scope_dir}")]
+            if (parent_err := check_parent_dirs(root)) is not None:
+                return None, None, [(root, parent_err)]
             if require_exists and not root.is_dir():
                 return None, None, [(root, "source directory does not exist")]
             return root, scope_dir.resolve(), []
@@ -331,6 +329,60 @@ def _resolve_collect_root(
     if not is_dir:
         return None, None, [(root, "source directory does not exist")]
     return root, allowed_root, []
+
+
+def _validate_partial_postorder(
+    ppath: Path,
+    *,
+    root: Path,
+    known_targets: AbstractSet[str],
+    raw_cache: dict[Path, tuple[Source, list[str]]],
+    partial_set: AbstractSet[Path],
+    failed: set[Path],
+    validated: set[Path],
+    fatal_errors: list[tuple[Path, str]],
+    stack: tuple[Path, ...],
+) -> None:
+    if ppath in failed or ppath in validated:
+        return
+    _, parent_refs = raw_cache[ppath.resolve()]
+    for ref in parent_refs:
+        parent = root / ref
+        if parent in stack:
+            cycle_paths = stack[stack.index(parent) :]
+            cycle = " -> ".join(p.name for p in (*cycle_paths, parent))
+            fatal_errors.append((cycle_paths[0], f"cyclic partial inheritance: {cycle}"))
+            failed.update(cycle_paths)
+            return
+        if parent in partial_set:
+            _validate_partial_postorder(
+                parent,
+                root=root,
+                known_targets=known_targets,
+                raw_cache=raw_cache,
+                partial_set=partial_set,
+                failed=failed,
+                validated=validated,
+                fatal_errors=fatal_errors,
+                stack=(*stack, parent),
+            )
+        if parent in failed:
+            failed.add(ppath)
+            return
+    try:
+        resolve_inheritance(
+            ppath,
+            root,
+            known_targets,
+            partial=True,
+            raw_cache=raw_cache,
+            failed_partials=failed,
+        )
+    except (ParseError, OSError, UnicodeError) as e:
+        fatal_errors.append((ppath, str(e)))
+        failed.add(ppath)
+    else:
+        validated.add(ppath)
 
 
 def _validate_partials(
@@ -351,23 +403,20 @@ def _validate_partials(
         except (ParseError, OSError, UnicodeError) as e:
             fatal_errors.append((ppath, str(e)))
             failed.add(ppath)
+    partial_set = set(partial_paths)
+    validated: set[Path] = set()
     for ppath in partial_paths:
-        if ppath in failed:
-            continue
-        try:
-            resolve_inheritance(
-                ppath,
-                root,
-                known_targets,
-                partial=True,
-                raw_cache=raw_cache,
-                failed_partials=failed,
-            )
-        except InheritedPartialError:
-            failed.add(ppath)
-        except (ParseError, OSError, UnicodeError) as e:
-            fatal_errors.append((ppath, str(e)))
-            failed.add(ppath)
+        _validate_partial_postorder(
+            ppath,
+            root=root,
+            known_targets=known_targets,
+            raw_cache=raw_cache,
+            partial_set=partial_set,
+            failed=failed,
+            validated=validated,
+            fatal_errors=fatal_errors,
+            stack=(ppath,),
+        )
     return raw_cache, failed
 
 

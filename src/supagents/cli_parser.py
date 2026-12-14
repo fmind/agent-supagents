@@ -18,8 +18,8 @@ Examples:
   supagents clean --project --dry-run
 
 Streams:
-  stdout  Command output (--json is pretty on TTYs, compact on pipes)
-  stderr  Warnings and errors; honors NO_COLOR and --no-color
+  stdout  Command output (--json is pretty on TTYs, compact on pipes; honors NO_COLOR and --no-color)
+  stderr  Scope notices, warnings, and errors; honors NO_COLOR and --no-color
 
 Exit codes:
   0    Success
@@ -121,6 +121,14 @@ def _add_shared_options(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_custom_output_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--allow-custom-output",
+        action="store_true",
+        help="Allow OUTPUT directives outside the target output directory (still confined to scope and suffix).",
+    )
+
+
 def _add_subcommand(
     subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
     name: str,
@@ -168,11 +176,12 @@ def build_cli_parser(handlers: Mapping[str, Handler]) -> argparse.ArgumentParser
         handler=handlers["build"],
     )
     _add_shared_options(p_build)
+    _add_custom_output_option(p_build)
     p_build.add_argument(
         "-n",
         "--dry-run",
         action="store_true",
-        help="Preview actions without writing or removing files.",
+        help="Preview actions without writing files.",
     )
     p_build.add_argument(
         "--check",
@@ -189,7 +198,7 @@ def build_cli_parser(handlers: Mapping[str, Handler]) -> argparse.ArgumentParser
         "-v",
         "--verbose",
         action="store_true",
-        help="Also print source-to-output mappings and unchanged files.",
+        help="Also print unchanged files.",
     )
 
     p_check = _add_subcommand(
@@ -201,6 +210,7 @@ def build_cli_parser(handlers: Mapping[str, Handler]) -> argparse.ArgumentParser
         handler=handlers["check"],
     )
     _add_shared_options(p_check)
+    _add_custom_output_option(p_check)
     p_check.add_argument("--strict", action="store_true", help="Fail on source warnings.")
     p_check.add_argument(
         "--diff",
@@ -218,11 +228,12 @@ def build_cli_parser(handlers: Mapping[str, Handler]) -> argparse.ArgumentParser
         handler=handlers["clean"],
     )
     _add_shared_options(p_clean)
+    _add_custom_output_option(p_clean)
     p_clean.add_argument(
         "-n",
         "--dry-run",
         action="store_true",
-        help="Preview actions without writing or removing files.",
+        help="Preview actions without removing files.",
     )
     p_clean.add_argument(
         "-y",
@@ -255,7 +266,7 @@ def build_cli_parser(handlers: Mapping[str, Handler]) -> argparse.ArgumentParser
         "-n",
         "--dry-run",
         action="store_true",
-        help="Preview actions without writing or removing files.",
+        help="Preview actions without writing files.",
     )
 
     p_list = _add_subcommand(
@@ -267,5 +278,6 @@ def build_cli_parser(handlers: Mapping[str, Handler]) -> argparse.ArgumentParser
         handler=handlers["list"],
     )
     _add_shared_options(p_list)
+    _add_custom_output_option(p_list)
 
     return parser

@@ -58,11 +58,22 @@ depends = ["format:dprint", "format:python"]
 
 [tasks."format:dprint"]
 description = "Format JSON, Markdown, TOML, and YAML with dprint"
-run = "dprint fmt --allow-no-files"
+usage = 'arg "[files]..."'
+shell = "sh -c"
+run = '''
+set -eu
+eval "set -- ${usage_files:-}"
+if [ "$#" -gt 0 ]; then
+  dprint fmt --allow-no-files -- "$@"
+else
+  dprint fmt --allow-no-files
+fi
+'''
 
 [tasks."format:python"]
 description = "Sort imports and format Python sources, or only the given files"
 usage = 'arg "[files]..." default="."'
+shell = "sh -c"
 run = '''
 set -eu
 eval "set -- ${usage_files:-}"
@@ -269,7 +280,8 @@ run = "uv run --locked zensical build --clean --strict"
 
 [tasks."serve:docs"]
 description = "Preview the documentation site (override port via PORT=8001)"
-run = "uv run --locked zensical serve -a 127.0.0.1:${PORT:-8000}"
+shell = "sh -c"
+run = 'uv run --locked zensical serve -a "127.0.0.1:${PORT:-8000}"'
 
 [tasks."build:package"]
 description = "Build distributions and smoke-test the wheel with hash-locked runtime dependencies"

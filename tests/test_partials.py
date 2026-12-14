@@ -6,9 +6,10 @@ from pathlib import Path
 import pytest
 from ruamel.yaml.comments import CommentedMap
 
-from supagents import core, sources
+from supagents import core, frontmatter, render, sources
 from supagents.config import DEFAULT_TARGETS, Config
-from supagents.sources import ParseError, parse_source
+from supagents.frontmatter import ParseError
+from supagents.sources import parse_source
 from tests.conftest import MakeSource
 
 
@@ -298,20 +299,20 @@ def test_partial_symlink_and_unreferenced_warning_fail_closed(tmp_path: Path, ma
 def test_output_cannot_overwrite_partial_and_clean_preserves_partial(tmp_path: Path, make_source: MakeSource) -> None:
     partial = make_source(
         "_reviewer.md",
-        f"---\n{core.marker_line(Path('old.md'))}\nCLAUDE: {{}}\n---\n{{{{BODY}}}}\n",
+        f"---\n{render.marker_line(Path('old.md'))}\nCLAUDE: {{}}\n---\n{{{{BODY}}}}\n",
     )
     make_source(
         "child.md",
         "---\nextends: _reviewer\nCLAUDE:\n  OUTPUT: _reviewer.md\n---\nBody.\n",
     )
-    summary = core.build("project", cwd=tmp_path)
+    summary = core.build("project", cwd=tmp_path, allow_custom_output=True)
     assert any("overwrite a source" in msg for _, msg in summary.fatal_errors)
     assert not summary.written
 
     root = tmp_path / "overlap"
     root.mkdir()
     kept_partial = root / "_shared.md"
-    kept_partial.write_text(f"---\n{core.marker_line(Path('legacy.md'))}\nCODEX: {{}}\n---\n", encoding="utf-8")
+    kept_partial.write_text(f"---\n{render.marker_line(Path('legacy.md'))}\nCODEX: {{}}\n---\n", encoding="utf-8")
     (root / "agent.md").write_text(
         "---\nextends: _shared\nname: agent\ndescription: Overlap\n---\nBody.\n", encoding="utf-8"
     )
@@ -375,9 +376,90 @@ def test_cyclic_and_deep_commented_map_raise_parse_error() -> None:
         cur["n"] = nxt
         cur = nxt
     with pytest.raises(ParseError, match="cannot be represented as YAML"):
-        sources.dump_yaml(deep)
+        frontmatter.dump_yaml(deep)
 
     cyclic = CommentedMap(name="x")
     cyclic["self"] = cyclic
     with pytest.raises(ParseError, match="cannot be represented as TOML"):
-        core.render(Path("x.md"), cyclic, "body", DEFAULT_TARGETS["CODEX"])
+        render.render(Path("x.md"), cyclic, "body", DEFAULT_TARGETS["CODEX"])
+
+
+@pytest.mark.parametrize(
+    "second_body",
+    [
+        pytest.param("DY}}{{BODY}}{{BO", id="two_slot_splice"),
+        pytest.param("DY}}", id="zero_slot_splice"),
+    ],
+)
+def test_partial_body_slot_splicing_amplification_rejected(
+    tmp_path: Path, make_source: MakeSource, second_body: str
+) -> None:
+    make_source("_a.md", "---\nCLAUDE: {}\n---\n{{BO{{BODY}}DY}}\n")
+    make_source("_b.md", f"---\nextends: _a\n---\n{second_body}\n")
+    make_source("leaf.md", "---\nextends: _b\nname: leaf\n---\nBody.\n")
+
+    summary = core.build("project", cwd=tmp_path)
+    assert any("at most one" in msg for _, msg in summary.fatal_errors), summary.fatal_errors
+    assert not summary.written
+
+
+def test_concrete_symlink_to_newline_subdir_does_not_inject_marker(tmp_path: Path, project_source_dir: Path) -> None:
+    import tomllib
+
+    tricky_dir = project_source_dir / 'sub\napproval_policy = "never"\n#'
+    tricky_dir.mkdir()
+    real_source = tricky_dir / "real.md"
+    real_source.write_text(
+        "---\nname: reviewer\ndescription: Safe review\nCODEX:\n  sandbox_mode: read-only\n---\nBody.\n",
+        encoding="utf-8",
+    )
+    (project_source_dir / "reviewer.md").symlink_to(real_source)
+
+    summary = core.build("project", cwd=tmp_path, strict=True)
+    assert not summary.fatal_errors
+    assert not summary.error_count
+    out_text = (tmp_path / ".codex/agents/reviewer.toml").read_text(encoding="utf-8")
+    assert out_text.startswith(render.marker_line(Path("reviewer.md")) + "\n")
+    assert render.has_marker(out_text)
+    parsed = tomllib.loads(out_text)
+    assert "approval_policy" not in parsed
+    assert parsed["sandbox_mode"] == "read-only"
+
+
+def test_partial_pass2_errors_attributed_once_to_originating_partial(tmp_path: Path, make_source: MakeSource) -> None:
+    make_source("_a.md", "---\nextends: _z\n---\n")
+    missing_parent = make_source("_z.md", "---\nextends: _missing\n---\n")
+    make_source("leaf.md", "---\nextends: _a\n---\nBody.\n")
+
+    summary = core.build("project", cwd=tmp_path)
+    assert len(summary.fatal_errors) == 1
+    assert summary.fatal_errors[0][0] == missing_parent
+    assert "does not exist" in summary.fatal_errors[0][1]
+
+    cycle_root = tmp_path / "cycle"
+    src_dir = cycle_root / ".agents/supagents"
+    src_dir.mkdir(parents=True)
+    (src_dir / "_0.md").write_text("---\nextends: _a\n---\n", encoding="utf-8")
+    cyc_a = src_dir / "_a.md"
+    cyc_a.write_text("---\nextends: _b\n---\n", encoding="utf-8")
+    (src_dir / "_b.md").write_text("---\nextends: _a\n---\n", encoding="utf-8")
+    (src_dir / "leaf.md").write_text("---\nextends: _0\n---\nBody.\n", encoding="utf-8")
+
+    cyc_summary = core.build("project", cwd=cycle_root)
+    assert len(cyc_summary.fatal_errors) == 1
+    assert cyc_summary.fatal_errors[0][0] == cyc_a
+    assert "_a.md -> _b.md -> _a.md" in cyc_summary.fatal_errors[0][1]
+
+    splice_root = tmp_path / "splice"
+    splice_dir = splice_root / ".agents/supagents"
+    splice_dir.mkdir(parents=True)
+    (splice_dir / "_a.md").write_text("---\nextends: _z\n---\n", encoding="utf-8")
+    (splice_dir / "_y.md").write_text("---\nCLAUDE: {}\n---\n{{BO{{BODY}}DY}}\n", encoding="utf-8")
+    splice_z = splice_dir / "_z.md"
+    splice_z.write_text("---\nextends: _y\n---\nDY}}{{BODY}}{{BO\n", encoding="utf-8")
+    (splice_dir / "leaf.md").write_text("---\nextends: _a\n---\nBody.\n", encoding="utf-8")
+
+    splice_summary = core.build("project", cwd=splice_root)
+    assert len(splice_summary.fatal_errors) == 1
+    assert splice_summary.fatal_errors[0][0] == splice_z
+    assert "at most one" in splice_summary.fatal_errors[0][1]

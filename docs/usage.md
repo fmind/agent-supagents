@@ -13,7 +13,7 @@ Frontmatter fields split into shared metadata and target blocks:
 Two uppercase directives are supported inside a target:
 
 - `APPEND_BODY`: append host-specific instructions after the shared body (chained base-then-child when inheriting).
-- `OUTPUT`: override the output file. Relative paths resolve beside the source; `~` expands to the current home. Empty, whitespace, NUL, or out-of-scope paths are rejected.
+- `OUTPUT`: override the output file. Relative paths resolve beside the source; `~` expands to the current home. By default, `OUTPUT` must stay inside the target's configured output directory, match the target's `filename_suffix`, avoid protected directories (`.git`, `.venv`, `.ssh`, `.cargo`), and contain no control characters; pass `--allow-custom-output` to allow cross-directory overrides inside the active scope.
 
 ### Partial inheritance
 
@@ -60,11 +60,11 @@ Codex output requires nonempty `name` and `description` strings and reserves `de
 ## Locations and precedence
 
 1. `--project` (`-p`) and `--global` (`-g`) explicitly select output scope and are mutually exclusive.
-1. Otherwise, `.agents/supagents/` in the current directory selects project scope; absence selects global scope. Parent directories are not searched.
+1. Otherwise, `.agents/supagents` in the current directory selects project scope (broken symlinks or non-directories fail closed instead of falling back); absence selects global scope. Parent directories are not searched.
 1. `--source-dir PATH` overrides only source discovery, including for `init`, `list`, and `clean`. A missing explicit source directory fails except when `init` creates it.
 1. `--config FILE` (`-c`) selects configuration; otherwise Supagents reads `$XDG_CONFIG_HOME/supagents/config.yaml` (fallback `~/.config/supagents/config.yaml`).
 1. Configuration overrides bundled target settings per field. Invalid files, broken default config symlinks, or duplicate case-colliding target keys fail closed.
-1. Source `OUTPUT` takes precedence over configured directories and suffixes.
+1. Source `OUTPUT` overrides the filename within the target's configured directory and suffix (or across in-scope directories when `--allow-custom-output` is passed).
 
 | Target     | Global directory             | Format / suffix        |
 | ---------- | ---------------------------- | ---------------------- |
@@ -120,7 +120,7 @@ supagents check --project --strict --json
 
 - **Scaffolding (`init`)**: `--target` is repeatable, case-insensitive, accepts custom targets from `--config`, and rejects unknown targets. Without `--target`, all configured targets are included (all ten bundled targets by default). `-n`/`--dry-run` previews creation without writing. Start from the [reviewer example](https://github.com/fmind/agent-supagents/blob/main/examples/reviewer.md) for practical defaults.
 - **Previews (`--diff`, `-n`/`--dry-run`)**: `build --diff` previews additions and edits as unified diffs without writing; `check --diff` also previews obsolete files as removals. Output is plain text with zero emoji or markup rewriting.
-- **Machine output (`--json`, `-q`/`--quiet`)**: all five commands accept `--json` (one JSON object on `stdout`, empty `stdout` + `stderr` diagnostics on fatal failure) and `-q`/`--quiet` to suppress routine status lines. Color follows TTY, `NO_COLOR`, and `TERM=dumb`. Every `--json` payload includes `ok`, `command`, `scope`, and `source_dir`:
+- **Machine output (`--json`, `-q`/`--quiet`)**: all five commands accept `--json` (one JSON object on `stdout`, empty `stdout` + `stderr` diagnostics on fatal failure) and `-q`/`--quiet` to suppress routine status lines. Color follows TTY, `--no-color`, `NO_COLOR`, `FORCE_COLOR` / `CLICOLOR_FORCE`, and `TERM=dumb`. Every `--json` payload includes `ok`, `command`, `scope`, and `source_dir`:
   - `build` / `check`: adds `dry_run`, `orphan_scan_skipped`, `written`, `unchanged`, `obsolete`, `warnings` (`[{source, message}]`), `errors` (`[{source, message}]`), `mappings` (`[{source, target, output}]`), and `diffs` (`{path: diff}`) when `--diff` is passed.
   - `clean`: adds `dry_run` and `removed`.
   - `init`: adds `dry_run`, `path`, and `targets`.
@@ -130,8 +130,8 @@ supagents check --project --strict --json
 
 ## Safety guarantees
 
-- **Validate before writing**: builds validate every source (rejecting YAML aliases, non-regular files, and symlinks escaping scope), UTF-8 encoding, output scope containment, output collisions, and existing-file ownership before writing. Each file is written via same-directory temp file + `fsync` + atomic rename, honoring umask.
-- **Ownership markers**: only marker-bearing regular files are overwritten; handwritten files, symlinks, symlinked directories escaping scope, directories, and FIFOs fail closed. Back up and reconcile handwritten files into sources instead of adding markers manually.
+- **Validate before writing**: builds validate every source (rejecting YAML aliases, non-regular files, and symlinks escaping scope), UTF-8 encoding, output scope containment, default project-scope symlinked target directories, output collisions, and existing-file ownership before writing. Each file is written via same-directory temp file + `fsync` + atomic rename, honoring umask.
+- **Ownership markers**: only marker-bearing regular files are overwritten; handwritten files, symlinks, symlinked directories on default project targets (or escaping scope), directories, and FIFOs fail closed. Back up and reconcile handwritten files into sources instead of adding markers manually.
 - **Safe cleanup (`clean`)**: removes only marker-bearing regular orphan files in configured output directories (re-verifying ownership before unlink), preserving handwritten files, symlinks, sources, and partials (even when directories overlap). Invalid, missing, or out-of-scope sources and target directories abort cleanup with exact failing paths; auto-detected global cleanup requires `--global`, `--yes` (`-y`), or interactive TTY confirmation (`--no-input` disables prompts).
 - **Safe scaffolding (`init`)**: refuses source symlinks and symlinked source directories escaping scope even with `--force`, writing regular files atomically.
 

@@ -6,10 +6,10 @@ from dataclasses import dataclass, field
 from io import StringIO
 from pathlib import Path
 
-from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
 from ruamel.yaml.error import YAMLError
-from ruamel.yaml.events import AliasEvent
+
+from supagents.config import make_yaml
 
 SOURCE_FILENAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*\.md$")
 PARTIAL_FILENAME_RE = re.compile(r"^_[a-z0-9][a-z0-9_-]*\.md$")
@@ -49,28 +49,11 @@ class Source:
     disabled_targets: set[str] = field(default_factory=set)
 
 
-def _make_yaml() -> YAML:
-    yaml = YAML(typ="rt", pure=True)
-    yaml.indent(mapping=2, sequence=4, offset=2)
-    yaml.preserve_quotes = True
-    yaml.width = 4096
-    composer = yaml.composer
-    compose_node = composer.compose_node
-
-    def _compose_no_alias(parent: object, index: object) -> object:
-        if yaml.parser.check_event(AliasEvent):
-            raise YAMLError("YAML aliases are not supported")
-        return compose_node(parent, index)
-
-    composer.compose_node = _compose_no_alias
-    return yaml
-
-
 def dump_yaml(data: CommentedMap) -> str:
     """Dump a frontmatter mapping using project conventions."""
     sio = StringIO()
     try:
-        _make_yaml().dump(data, sio)
+        make_yaml(round_trip=True).dump(data, sio)
     except (YAMLError, RecursionError) as e:
         raise ParseError(f"frontmatter cannot be represented as YAML: {e}") from e
     return sio.getvalue()
@@ -92,7 +75,7 @@ def parse_frontmatter(text: str) -> CommentedMap:
     if not text.strip():
         return CommentedMap()
     try:
-        result = _make_yaml().load(text)
+        result = make_yaml(round_trip=True).load(text)
     except (YAMLError, RecursionError) as e:
         raise ParseError(f"invalid YAML frontmatter: {e}") from e
     if result is None:

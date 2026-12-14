@@ -537,6 +537,74 @@ def test_clean_unlink_failure_exits_1(run_cli: RunCLI, monkeypatch: pytest.Monke
     monkeypatch.setattr(Path, "unlink", failing_unlink)
     result = run_cli("clean", "--project", cwd=ci_workspace)
     assert result.exit_code == 1
+    assert result.stdout == ""
+
+
+def test_clean_partial_unlink_failure_reports_deleted_files(
+    run_cli: RunCLI, monkeypatch: pytest.MonkeyPatch, ci_workspace: Path
+) -> None:
+    run_cli("build", "--project", cwd=ci_workspace)
+    (ci_workspace / ".agents" / "supagents" / "code_investigator.md").unlink()
+
+    real_unlink = Path.unlink
+
+    def fail_on_gemini(self: Path, missing_ok: bool = False) -> None:
+        if self.name.endswith(".md") and "gemini" in str(self):
+            raise OSError("simulated permission denied")
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", fail_on_gemini)
+    result = run_cli("clean", "--project", cwd=ci_workspace)
+    assert result.exit_code == 1
+    assert "removed" in result.stdout
+    assert ".claude/agents/code_investigator.md" in result.stdout
+    assert not (ci_workspace / ".claude" / "agents" / "code_investigator.md").exists()
+    assert (ci_workspace / ".gemini" / "agents" / "code_investigator.md").exists()
+    assert "simulated permission denied" in result.stderr
+
+    # With --json, stdout must stay empty even after unlinking an earlier orphan.
+    claude_orphan = ci_workspace / ".claude" / "agents" / "code_investigator.md"
+    claude_orphan.write_text(
+        (ci_workspace / ".gemini" / "agents" / "code_investigator.md").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    res_json = run_cli("clean", "--project", "--json", cwd=ci_workspace)
+    assert res_json.exit_code == 1
+    assert res_json.stdout == ""
+    assert not claude_orphan.exists()
+    assert "simulated permission denied" in res_json.stderr
+
+
+@pytest.mark.parametrize(
+    ("setup_kind", "expected_err"),
+    [
+        pytest.param("source_dir_file", "not a directory", id="source_dir_is_file"),
+        pytest.param("parent_file", "not a directory", id="parent_is_file"),
+        pytest.param("broken_symlink", "broken symlink", id="source_dir_broken_symlink"),
+        pytest.param("symlink_to_file", "not a directory", id="source_dir_symlink_to_file"),
+    ],
+)
+def test_init_dry_run_rejects_invalid_parent_paths(
+    run_cli: RunCLI, tmp_path: Path, setup_kind: str, expected_err: str
+) -> None:
+    if setup_kind == "parent_file":
+        (tmp_path / ".agents").write_text("file\n", encoding="utf-8")
+    elif setup_kind == "source_dir_file":
+        (tmp_path / ".agents").mkdir()
+        (tmp_path / ".agents" / "supagents").write_text("file\n", encoding="utf-8")
+    elif setup_kind == "broken_symlink":
+        (tmp_path / ".agents").mkdir()
+        (tmp_path / ".agents" / "supagents").symlink_to(tmp_path / "missing-target")
+    else:
+        (tmp_path / ".agents").mkdir()
+        real_file = tmp_path / "regular.txt"
+        real_file.write_text("file\n", encoding="utf-8")
+        (tmp_path / ".agents" / "supagents").symlink_to(real_file)
+
+    res = run_cli("init", "reviewer", "--project", "--dry-run", cwd=tmp_path)
+    assert res.exit_code == 1
+    assert res.stdout == ""
+    assert expected_err in res.stderr
 
 
 def test_build_check_exits_1_on_drift(run_cli: RunCLI, ci_workspace: Path) -> None:
@@ -809,3 +877,56 @@ def test_clean_rechecks_marker_before_unlink(
     assert res.exit_code == 1
     assert "refusing to remove" in res.stderr
     assert orphan.read_text(encoding="utf-8").endswith("Handwritten now.\n")
+
+
+def test_cli_allow_custom_output_opt_in_across_commands(
+    run_cli: RunCLI, tmp_path: Path, make_source: MakeSource
+) -> None:
+    make_source("agent.md", "---\nname: agent\nCLAUDE:\n  OUTPUT: ../custom.md\n---\nBody.\n")
+
+    for cmd in (("build", "--project"), ("check", "--project"), ("list", "--project"), ("clean", "--project")):
+        res = run_cli(*cmd, cwd=tmp_path)
+        assert res.exit_code == 1, (cmd, res.output)
+        assert "--allow-custom-output" in res.stderr
+
+    built = run_cli("build", "--project", "--allow-custom-output", cwd=tmp_path)
+    assert built.exit_code == 0, built.output
+    assert (tmp_path / ".agents" / "custom.md").is_file()
+
+    checked = run_cli("check", "--project", "--strict", "--allow-custom-output", cwd=tmp_path)
+    assert checked.exit_code == 0, checked.output
+
+    listed = run_cli("list", "--project", "--allow-custom-output", "--json", cwd=tmp_path)
+    assert listed.exit_code == 0, listed.output
+    listed_items = json.loads(listed.stdout)["items"]
+    assert len(listed_items) == 1
+    assert Path(listed_items[0]["output"]).resolve() == (tmp_path / ".agents" / "custom.md").resolve()
+
+    cleaned = run_cli("clean", "--project", "--allow-custom-output", cwd=tmp_path)
+    assert cleaned.exit_code == 0, cleaned.output
+
+
+def test_auto_scope_fails_closed_when_project_source_is_broken_symlink(
+    run_cli: RunCLI, isolated_home: Path, tmp_path: Path
+) -> None:
+    global_src = isolated_home / ".agents" / "supagents"
+    global_src.mkdir(parents=True)
+    (global_src / "global_agent.md").write_text("---\nname: global_agent\nCLAUDE: {}\n---\nBody.\n", encoding="utf-8")
+
+    (tmp_path / ".agents").mkdir()
+    (tmp_path / ".agents" / "supagents").symlink_to(tmp_path / "missing")
+
+    res = run_cli("build", cwd=tmp_path)
+    assert res.exit_code == 1
+    assert not (isolated_home / ".claude" / "agents" / "global_agent.md").exists()
+
+    # Broken symlink at .agents itself must fail closed under both auto-detected and explicit --project.
+    (tmp_path / ".agents" / "supagents").unlink()
+    (tmp_path / ".agents").rmdir()
+    (tmp_path / ".agents").symlink_to(tmp_path / "missing-agents")
+
+    for cmd in (("build",), ("build", "--project")):
+        res_parent = run_cli(*cmd, cwd=tmp_path)
+        assert res_parent.exit_code == 1, (cmd, res_parent.output)
+        assert "broken symlink" in res_parent.stderr
+    assert not (isolated_home / ".claude" / "agents" / "global_agent.md").exists()

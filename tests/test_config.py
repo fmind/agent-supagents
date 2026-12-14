@@ -1,6 +1,7 @@
 """Tests for config.py — defaults, loading, XDG resolution, overrides."""
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -262,3 +263,68 @@ def test_source_root_project_relative_to_cwd(tmp_path: Path) -> None:
 def test_output_dir_project_uses_project_path(tmp_path: Path) -> None:
     target = DEFAULT_TARGETS["CLAUDE"]
     assert output_dir(target, "project", tmp_path) == tmp_path / ".claude" / "agents"
+
+
+def test_default_targets_are_alphabetical() -> None:
+    assert list(DEFAULT_TARGETS) == sorted(DEFAULT_TARGETS)
+
+
+def test_detect_scope_fails_closed_on_non_directory_and_broken_symlink(tmp_path: Path) -> None:
+    agents_dir = tmp_path / ".agents"
+    agents_dir.mkdir()
+    # Normal .agents/ directory without supagents/ (e.g. .agents/skills/) still selects global.
+    assert detect_scope(tmp_path) == "global"
+
+    sup = agents_dir / "supagents"
+    sup.symlink_to(tmp_path / "missing-target")
+    assert detect_scope(tmp_path) == "project"
+
+    sup.unlink()
+    sup.write_text("regular file\n", encoding="utf-8")
+    assert detect_scope(tmp_path) == "project"
+
+    # Invalid .agents parent itself (broken symlink or regular file) also fails closed to project.
+    sup.unlink()
+    agents_dir.rmdir()
+    agents_dir.symlink_to(tmp_path / "missing-agents")
+    assert detect_scope(tmp_path) == "project"
+
+    agents_dir.unlink()
+    agents_dir.write_text("file\n", encoding="utf-8")
+    assert detect_scope(tmp_path) == "project"
+
+
+def test_config_and_target_validation_edge_cases(tmp_path: Path) -> None:
+    bad_path: Any = 123
+    bad_format: Any = "yaml"
+    bad_targets_list: Any = []
+    bad_targets_val: Any = {"CLAUDE": "not-a-config"}
+    with pytest.raises(ValueError, match="NUL"):
+        TargetConfig(global_path=Path("~/.foo\0"), project_path=Path(".foo"))
+    with pytest.raises(TypeError, match="path string"):
+        TargetConfig(global_path=bad_path, project_path=Path(".foo"))
+    with pytest.raises(ValueError, match="format must be one of"):
+        TargetConfig(global_path=Path("~/.foo"), project_path=Path(".foo"), format=bad_format)
+    with pytest.raises(ValueError, match="body_key must be a non-empty string"):
+        TargetConfig(global_path=Path("~/.foo"), project_path=Path(".foo"), body_key="")
+    with pytest.raises(ValueError, match="requires both global_path and project_path"):
+        TargetConfig.from_mapping({"global_path": "~/.foo"})
+    with pytest.raises(TypeError, match="filename_suffix must be a string"):
+        TargetConfig.from_mapping({"global_path": "~/.foo", "project_path": ".foo", "filename_suffix": 123})
+    with pytest.raises(TypeError, match="body_key must be a string"):
+        TargetConfig.from_mapping({"global_path": "~/.foo", "project_path": ".foo", "body_key": 123})
+    with pytest.raises(TypeError, match="targets must be a mapping"):
+        Config(targets=bad_targets_list)
+    with pytest.raises(ValueError, match="uppercase form"):
+        Config(targets={"123": DEFAULT_TARGETS["CLAUDE"]})
+    with pytest.raises(TypeError, match="must be a TargetConfig"):
+        Config(targets=bad_targets_val)
+
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text("targets:\n  claude:\n    global_path: ~/.custom-claude\n", encoding="utf-8")
+    loaded = Config.load(cfg_file)
+    assert "CLAUDE" not in loaded.explicit_project_targets
+
+    cfg_file.write_text("targets:\n  claude:\n    project_path: .claude/agents\n", encoding="utf-8")
+    loaded_proj = Config.load(cfg_file)
+    assert "CLAUDE" in loaded_proj.explicit_project_targets

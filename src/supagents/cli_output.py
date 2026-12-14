@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, TextIO
 
 if TYPE_CHECKING:
     from supagents.core import BuildSummary
-    from supagents.sources import Source
+    from supagents.frontmatter import Source
 
 _ANSI_CODES = {
     "bold": "1",

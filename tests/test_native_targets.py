@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from supagents import core
+from supagents import core, fs, render
 from supagents.config import Config, ConfigError
 from tests.conftest import RunCLI
 
@@ -81,7 +81,7 @@ def test_atomic_write_cleans_up_encoding_failure(tmp_path):
     output = tmp_path / "reviewer.md"
     output.write_text("Preserve this file.", encoding="utf-8")
     with pytest.raises(UnicodeEncodeError):
-        core.atomic_write(output, "\ud800")
+        fs.atomic_write(output, "\ud800")
     assert output.read_text(encoding="utf-8") == "Preserve this file."
     assert list(tmp_path.iterdir()) == [output]
 
@@ -109,7 +109,10 @@ def test_existing_unowned_outputs_preserved_before_other_writes(tmp_path, kind):
 def test_source_overwrite_and_output_collision_rejected(tmp_path, output):
     root = tmp_path / "inputs"
     source(root, f"---\nCLAUDE:\n  OUTPUT: {output}\nGROK:\n  OUTPUT: {output}\n---\nReview.")
-    result = core.build("project", cwd=tmp_path, source_dir=root)
+    blocked_default = core.build("project", cwd=tmp_path, source_dir=root)
+    assert blocked_default.error_count == 2
+    assert not blocked_default.written
+    result = core.build("project", cwd=tmp_path, source_dir=root, allow_custom_output=True)
     assert result.fatal_errors
     assert not result.written
     assert (root / "reviewer.md").read_text(encoding="utf-8").startswith("---")
@@ -274,7 +277,7 @@ def test_symlinked_output_dir_escaping_scope_rejected_across_commands(tmp_path: 
     outside.mkdir()
     victim = outside / "existing.md"
     victim.write_text(
-        f"---\n{core.marker_line(Path('other.md'))}\nname: existing\n---\nKeep.\n",
+        f"---\n{render.marker_line(Path('other.md'))}\nname: existing\n---\nKeep.\n",
         encoding="utf-8",
     )
     repo = tmp_path / "repo"

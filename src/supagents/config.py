@@ -10,7 +10,7 @@ source frontmatter convention.
 
 import os
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 from typing import Literal, Self
@@ -116,23 +116,15 @@ DEFAULT_TARGETS: Mapping[str, TargetConfig] = MappingProxyType(
             global_path=Path("~/.gemini/config/agents"),
             project_path=Path(".agents/agents"),
         ),
+        "CLAUDE": TargetConfig(
+            global_path=Path("~/.claude/agents"),
+            project_path=Path(".claude/agents"),
+        ),
         "CODEX": TargetConfig(
             global_path=Path("~/.codex/agents"),
             project_path=Path(".codex/agents"),
             filename_suffix=".toml",
             format="toml",
-        ),
-        "GROK": TargetConfig(
-            global_path=Path("~/.grok/agents"),
-            project_path=Path(".grok/agents"),
-        ),
-        "CLAUDE": TargetConfig(
-            global_path=Path("~/.claude/agents"),
-            project_path=Path(".claude/agents"),
-        ),
-        "GEMINI": TargetConfig(
-            global_path=Path("~/.gemini/agents"),
-            project_path=Path(".gemini/agents"),
         ),
         "COPILOT": TargetConfig(
             global_path=Path("~/.copilot/agents"),
@@ -143,13 +135,21 @@ DEFAULT_TARGETS: Mapping[str, TargetConfig] = MappingProxyType(
             global_path=Path("~/.cursor/agents"),
             project_path=Path(".cursor/agents"),
         ),
-        "OPENCODE": TargetConfig(
-            global_path=Path("~/.config/opencode/agents"),
-            project_path=Path(".opencode/agents"),
+        "GEMINI": TargetConfig(
+            global_path=Path("~/.gemini/agents"),
+            project_path=Path(".gemini/agents"),
+        ),
+        "GROK": TargetConfig(
+            global_path=Path("~/.grok/agents"),
+            project_path=Path(".grok/agents"),
         ),
         "KILO": TargetConfig(
             global_path=Path("~/.config/kilo/agents"),
             project_path=Path(".kilo/agents"),
+        ),
+        "OPENCODE": TargetConfig(
+            global_path=Path("~/.config/opencode/agents"),
+            project_path=Path(".opencode/agents"),
         ),
         "PI": TargetConfig(
             global_path=Path("~/.pi/agent/agents"),
@@ -159,8 +159,13 @@ DEFAULT_TARGETS: Mapping[str, TargetConfig] = MappingProxyType(
 )
 
 
-def _safe_yaml() -> YAML:
-    yaml = YAML(typ="safe", pure=True)
+def make_yaml(*, round_trip: bool = False) -> YAML:
+    """Create a pure-Python ``ruamel.yaml`` loader/dumper with YAML aliases disabled."""
+    yaml = YAML(typ="rt" if round_trip else "safe", pure=True)
+    if round_trip:
+        yaml.indent(mapping=2, sequence=4, offset=2)
+        yaml.preserve_quotes = True
+        yaml.width = 4096
     composer = yaml.composer
     compose_node = composer.compose_node
 
@@ -191,7 +196,7 @@ def _load_user_yaml(path: Path | None) -> dict[str, object]:
     if not is_file:
         return {}
     try:
-        loaded = _safe_yaml().load(resolved.read_text(encoding="utf-8"))
+        loaded = make_yaml().load(resolved.read_text(encoding="utf-8"))
     except (YAMLError, OSError, UnicodeError, RecursionError) as e:
         raise ConfigError(f"invalid YAML in {resolved}: {e}") from e
     if loaded is not None and not isinstance(loaded, dict):
@@ -199,7 +204,7 @@ def _load_user_yaml(path: Path | None) -> dict[str, object]:
     return loaded or {}
 
 
-def _merge_user_targets(user: dict[str, object]) -> dict[str, dict[str, object]]:
+def _merge_user_targets(user: dict[str, object]) -> tuple[dict[str, dict[str, object]], frozenset[str]]:
     unknown_top = set(user) - _CONFIG_FIELDS
     if unknown_top:
         keys = ", ".join(sorted(map(str, unknown_top)))
@@ -209,8 +214,9 @@ def _merge_user_targets(user: dict[str, object]) -> dict[str, dict[str, object]]
     if "targets" in user and not isinstance(user_targets, dict):
         raise ConfigError("targets must be a mapping")
     if not isinstance(user_targets, dict):
-        return merged
+        return merged, frozenset()
     seen_keys: set[str] = set()
+    explicit_project: set[str] = set()
     for name, value in user_targets.items():
         if not isinstance(name, str) or not isinstance(value, dict):
             raise ConfigError("targets require string names and mapping values")
@@ -220,8 +226,10 @@ def _merge_user_targets(user: dict[str, object]) -> dict[str, dict[str, object]]
         if key in seen_keys:
             raise ConfigError(f"invalid config: duplicate target name {key!r}")
         seen_keys.add(key)
+        if "project_path" in value:
+            explicit_project.add(key)
         merged[key] = {**merged.get(key, {}), **value}
-    return merged
+    return merged, frozenset(explicit_project)
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,11 +237,13 @@ class Config:
     """Top-level supagents configuration."""
 
     targets: Mapping[str, TargetConfig]
+    explicit_project_targets: frozenset[str] = field(default_factory=frozenset)
 
     def __post_init__(self) -> None:
         if not isinstance(self.targets, Mapping):
             raise TypeError("targets must be a mapping")
         normalized: dict[str, TargetConfig] = {}
+        explicit = {k.upper() for k in self.explicit_project_targets}
         for k, val in self.targets.items():
             if not isinstance(k, str) or not k.upper().isupper():
                 raise ValueError("target names must contain a letter with an uppercase form")
@@ -243,7 +253,11 @@ class Config:
             if not isinstance(val, TargetConfig):
                 raise TypeError(f"target {key!r} must be a TargetConfig")
             normalized[key] = val
+            default = DEFAULT_TARGETS.get(key)
+            if default is None or val.project_path != default.project_path:
+                explicit.add(key)
         object.__setattr__(self, "targets", MappingProxyType(normalized))
+        object.__setattr__(self, "explicit_project_targets", frozenset(explicit))
 
     @classmethod
     def load(cls, path: Path | None = None) -> Self:
@@ -255,17 +269,26 @@ class Config:
         user = _load_user_yaml(path)
         if not user:
             return cls(targets=dict(DEFAULT_TARGETS))
-        merged = _merge_user_targets(user)
+        merged, explicit_project = _merge_user_targets(user)
         try:
             validated = {name: TargetConfig.from_mapping(raw) for name, raw in merged.items()}
-            return cls(targets=validated)
+            return cls(targets=validated, explicit_project_targets=explicit_project)
         except (ValueError, TypeError) as e:
             raise ConfigError(f"invalid config: {e}") from e
 
 
 def detect_scope(cwd: Path | None = None) -> Scope:
-    """Return ``"project"`` if ``.agents/supagents/`` exists in ``cwd``, else ``"global"``."""
-    return "project" if ((cwd or Path.cwd()) / PROJECT_SOURCE_PATH).is_dir() else "global"
+    """Return ``"project"`` if ``.agents/supagents`` exists or its parent is invalid, else ``"global"``."""
+    proj = (cwd or Path.cwd()) / PROJECT_SOURCE_PATH
+    parent = proj.parent
+    if (parent.is_symlink() and not parent.exists()) or (parent.exists() and not parent.is_dir()):
+        return "project"
+    return "project" if proj.exists() or proj.is_symlink() else "global"
+
+
+def scope_root_dir(scope: Scope, cwd: Path) -> Path:
+    """Return the root directory owning outputs for ``scope``."""
+    return cwd if scope == "project" else Path.home()
 
 
 def source_root(scope: Scope, cwd: Path | None = None) -> Path:
